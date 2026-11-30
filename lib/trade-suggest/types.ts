@@ -4,6 +4,7 @@
 
 import type { OrderBlockRead } from '@/lib/order-blocks/read';
 import type { RetestWatchItem } from '@/lib/order-blocks/retest';
+import type { ObDoorItem } from '@/lib/order-blocks/ob-door';
 import type { BreakoutSignal } from '@/lib/breakout';
 import type { ConsolidationBreakout } from '@/lib/trade-suggest/consolidation-breakout';
 import type { MoveFreshness } from '@/lib/trade-suggest/move-freshness';
@@ -191,11 +192,14 @@ export interface TradeSuggestion {
    *  (lib/order-blocks), ADVISORY for the AI only: no gate reads it. Null when
    *  no candles / not computed. Optional: rows stored before 2026-11-19 lack it. */
   orderBlocks?: OrderBlockRead | null;
-  /** How this pick qualified: the breakout selector, or a triggered order-block
-   *  RETEST (lib/order-blocks/retest.ts). Absent on rows stored before 2026-11-19. */
-  entryKind?: 'breakout' | 'retest';
+  /** How this pick qualified: the breakout selector, a triggered order-block
+   *  RETEST (lib/order-blocks/retest.ts), or door 2 — a fresh order block confirmed by the next candle
+   *  (lib/order-blocks/ob-door.ts, 2026-12-01). Absent on rows stored before 2026-11-19. */
+  entryKind?: 'breakout' | 'retest' | 'order-block';
   /** The retest watch-list item behind an `entryKind: 'retest'` pick. */
   retest?: RetestWatchItem | null;
+  /** The door-2 item behind an `entryKind: 'order-block'` pick. */
+  obDoor?: ObDoorItem | null;
 }
 
 /** Market breadth among the scanned candidates — context, never a gate
@@ -380,6 +384,8 @@ export interface SuggestResponse {
   managedPositionSignals?: ManagedPositionSignal[];
   /** Order-block retest plans for today's retest-eligible TF names (waiting / triggered / …). */
   retestWatchlist?: RetestWatchItem[];
+  /** Door 2 (order block + confirmation candle) verdicts for this scan's eligible names. */
+  obDoorList?: ObDoorItem[];
   /** TradeFinder's independent board + entry-window race (evidence only). */
   tfContext?: TfScanContext;
   /** What the permanent TF Running Race selector did this pass. Carries the
@@ -408,7 +414,8 @@ export interface TfSelectionSummary {
     /** TF R-Factor gained over the trailing 30 min — the accumulation RATE. */
     deltaR: number;
     premValueCr: number;
-    /** 'retest' = a triggered order-block retest (selected through RETEST_TF_SELECTOR_CONFIG). */
-    kind?: 'breakout' | 'retest';
+    /** 'retest' = a triggered order-block retest (selected through RETEST_TF_SELECTOR_CONFIG);
+     *  'order-block' = door 2 (OB_DOOR_TF_SELECTOR_CONFIG + a confirmed fresh order block). */
+    kind?: 'breakout' | 'retest' | 'order-block';
   }[];
 }
