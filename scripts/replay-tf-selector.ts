@@ -49,6 +49,8 @@ import { deriveSessionContext } from '@/lib/signals/session-context';
 import { MIN_RISK_PCT, TF_RACE_MAX_RANK, TRAIL_R } from '@/lib/trade-suggest/config';
 import { DEFAULT_SETTINGS } from '@/lib/auto-trade/config';
 import { TF_RACE_ENDPOINTS_SQL } from '../lib/tf-live/endpoints';
+import { OB_DEFAULT_CONFIG, replayOrderBlocks } from '@/lib/order-blocks/engine';
+import { loadObBars, OB_SOURCE, summarizeOrderBlocks } from '@/lib/order-blocks/read';
 
 const q = (sql: string, ...p: unknown[]) =>
   prisma.$queryRawUnsafe(sql, ...p) as Promise<Record<string, unknown>[]>;
@@ -74,6 +76,34 @@ const SELECTOR_CFG: TfSelectorConfig = {
 };
 const MIN_RISK = Number(process.env.REPLAY_MIN_RISK_PCT ?? MIN_RISK_PCT);
 const TRACE = new Set((process.env.REPLAY_TRACE ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+//   REPLAY_OB_VETO=off|inside|1|2  candidate 11th check (operator 2026-11-30, option A): refuse a pick when
+//     price is INSIDE a live opposite order block, or (numeric k) an opposite zone starts within k × the
+//     trade's own risk ahead of entry. Zones from bars completed BEFORE the entry bar (loadObBars — the
+//     live AI's read), so no lookahead. Default off = today's selector.
+const OB_VETO = (process.env.REPLAY_OB_VETO ?? 'off').trim();
+const OB_VETO_K = OB_VETO === 'off' || OB_VETO === 'inside' ? null : Number(OB_VETO);
+if (OB_VETO_K !== null && !(OB_VETO_K > 0)) throw new Error(`REPLAY_OB_VETO must be off, inside or a positive number (got "${OB_VETO}")`);
+
+/** The candidate 11th check: does a live opposite order block stand in this trade's way at entry? */
+async function obVeto(
+  symbol: string, date: string, side: 'CE' | 'PE', entry: number, stop: number, entryTs: number
+): Promise<{ blocked: boolean; why: string }> {
+  if (OB_VETO === 'off') return { blocked: false, why: '' };
+  // Completed bars only: loadObBars drops any bar whose end is after asOf (= the entry bar's start).
+  const { bars } = await loadObBars(symbol, date, entryTs * 1000);
+  const state = replayOrderBlocks(symbol, OB_SOURCE, bars, OB_DEFAULT_CONFIG);
+  const dayStart = bars.find((b) => b.date === date)?.startMs ?? Number.POSITIVE_INFINITY;
+  const today = state.blocks.filter((b) => b.confirmedAtMs > dayStart);
+  const read = summarizeOrderBlocks(today, side === 'CE' ? 'bullish' : 'bearish', entry, (state.atr.at(-1) ?? null) !== null);
+  const a = read.against;
+  if (a == null) return { blocked: false, why: '' };
+  if (a.distancePct === 0) return { blocked: true, why: `inside opposite zone ${a.zoneLow}-${a.zoneHigh}` };
+  const riskPct = (Math.abs(entry - stop) / entry) * 100;
+  if (OB_VETO_K !== null && a.distancePct <= OB_VETO_K * riskPct) {
+    return { blocked: true, why: `opposite zone ${a.zoneLow}-${a.zoneHigh} ${a.distancePct}% ahead ≤ ${OB_VETO_K}R (${riskPct.toFixed(2)}%)` };
+  }
+  return { blocked: false, why: '' };
+}
 
 const istMin = (ms: number): number => {
   const p = new Intl.DateTimeFormat('en-IN', {
@@ -129,19 +159,23 @@ async function main(): Promise<void> {
   console.log('\n' + '═'.repeat(92));
   console.log('  TF RUNNING RACE SELECTOR — REPLAY');
   console.log(`  ${dates.length} session(s) with TF captures: ${dates.join(', ')}`);
-  console.log(`  1R = ₹${RISK_RUPEES.toLocaleString('en-IN')} · stop ${MIN_RISK_PCT}% · trail ${TRAIL_R}R · max ${MAX_TRADES_PER_DAY} trades/day`);
+  console.log(`  1R = ₹${RISK_RUPEES.toLocaleString('en-IN')} · stop ${MIN_RISK_PCT}% · trail ${TRAIL_R}R · max ${MAX_TRADES_PER_DAY} trades/day · OB veto ${OB_VETO}`);
   console.log('═'.repeat(92));
 
   const trades: Trade[] = [];
   const perDay: { date: string; trades: Trade[]; halted: boolean }[] = [];
+  const vetoed: { date: string; symbol: string; side: 'CE' | 'PE'; entryMin: number; r: number; why: string }[] = [];
 
   for (const date of dates) {
     let boards: TfBoardAt[] = [];
     try { boards = await getTfBoardsForDate(date); } catch { /* unreadable day */ }
     if (boards.length < 2) { console.log(`\n${date}: fewer than 2 usable boards — skipped`); continue; }
 
+    // EQ only. Until 2026-11-17 the recorder also stored priced FUT candles under the same symbol and
+    // bucket; without this filter they were interleaved with the stock's bars (entry, ORB, Supertrend,
+    // stop and path all partly on futures prices — fixed 2026-11-30).
     const bars = await q(
-      `SELECT symbol,bucketTs,open,high,low,close,volume FROM fyers_candles WHERE date=? ORDER BY symbol,bucketTs`, date);
+      `SELECT symbol,bucketTs,open,high,low,close,volume FROM fyers_candles WHERE date=? AND instrument='EQ' ORDER BY symbol,bucketTs`, date);
     if (bars.length === 0) { console.log(`\n${date}: no candles recorded — skipped`); continue; }
     const bySym = new Map<string, Bar[]>();
     for (const b of bars) {
@@ -249,6 +283,12 @@ async function main(): Promise<void> {
         if (plan.slSpot == null) continue;
         const res = walk(c.side, entry, plan.slSpot, sb, entryTs);
         if (res == null) continue;
+        const veto = await obVeto(c.symbol, date, c.side, entry, plan.slSpot, entryTs);
+        if (veto.blocked) {
+          // Not taken — but record what it WOULD have made, so the veto is judged on what it removed.
+          vetoed.push({ date, symbol: c.symbol, side: c.side, entryMin: em, r: res.r, why: veto.why });
+          continue;
+        }
 
         takenToday.add(c.symbol);
         const t: Trade = {
@@ -313,6 +353,14 @@ async function main(): Promise<void> {
   const byExit = new Map<string, number>();
   for (const t of trades) byExit.set(t.exit, (byExit.get(t.exit) ?? 0) + 1);
   row('exits', [...byExit].map(([k, v]) => `${k} ${v}`).join(', '));
+  if (OB_VETO !== 'off') {
+    const vr = vetoed.map((v) => v.r);
+    const vMean = vr.length ? vr.reduce((a, b) => a + b, 0) / vr.length : 0;
+    row(`OB veto (${OB_VETO})`, `${vetoed.length} pick(s) refused; they would have made ${vr.length ? `${vMean >= 0 ? '+' : ''}${vMean.toFixed(3)}R avg` : '—'}`);
+    for (const v of vetoed) {
+      console.log(`     ${v.date} ${hhmm(v.entryMin)} ${v.symbol.padEnd(12)} ${v.side}  would-be ${(v.r >= 0 ? '+' : '') + v.r.toFixed(2)}R  — ${v.why}`);
+    }
+  }
 
   console.log('\n' + '─'.repeat(92));
   console.log('  READ THIS BEFORE BELIEVING THE TOTAL');
