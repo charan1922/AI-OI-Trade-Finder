@@ -2,7 +2,8 @@
  * lightweight-charts series primitive that draws each order-block zone as a rectangle, from its origin
  * candle to where it ended (invalidated / expired) or to the last bar while it is still live, plus the
  * BREAK OF STRUCTURE behind each zone: a dashed line at the broken swing level from the swing candle to
- * the breakout candle, labelled "BOS". Zones found ONLY by door 2's 3/2 swing rule are drawn lighter with
+ * the breakout candle, labelled "BOS" (same direction as the previous break) or "CHoCH" (the first break
+ * the other way — the trend may be turning). Zones found ONLY by door 2's 3/2 swing rule are drawn lighter with
  * a dashed outline and a "3/2" tag. Uses the library's official plug-in API (ISeriesPrimitive), so
  * everything pans and zooms with the candles.
  */
@@ -103,7 +104,7 @@ export class OrderBlockZonesPrimitive implements ISeriesPrimitive<Time> {
                 context.fillStyle = `rgba(${rgb},0.95)`;
                 context.font = 'bold 9px sans-serif';
                 context.textBaseline = line.side === 'bullish' ? 'bottom' : 'top';
-                const label = line.rule === '3/2' ? 'BOS 3/2' : 'BOS';
+                const label = line.rule === '3/2' ? `${line.kind} 3/2` : line.kind;
                 const tw = context.measureText(label).width;
                 context.fillText(label, Math.max(from, to + half - tw), line.side === 'bullish' ? y - 2 : y + 2);
               }

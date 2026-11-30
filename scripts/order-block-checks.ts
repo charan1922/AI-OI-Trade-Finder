@@ -18,6 +18,8 @@ import { summarizeOrderBlocks } from '../lib/order-blocks/read';
 import { pickRetestZone, retestItem, retestSpotPlan } from '../lib/order-blocks/retest';
 import { DEFAULT_TF_SELECTOR_CONFIG, OB_DOOR_TF_SELECTOR_CONFIG, RETEST_TF_SELECTOR_CONFIG } from '../lib/tf-live/selector';
 import { OB_DOOR_RULES, obDoorForBars, obDoorItem, pickObDoorZone } from '../lib/order-blocks/ob-door';
+import { closeBreaks, structureBreaks, type CloseBreak } from '../lib/order-blocks/structure';
+import type { ObPivot } from '../lib/order-blocks/engine';
 import { TARGET_RR } from '../lib/trade-suggest/config';
 
 export type CheckFn = (name: string, ok: boolean, detail?: string) => void;
@@ -357,6 +359,74 @@ export function runOrderBlockChecks(check: CheckFn): void {
     'door 2 (real candles): one bar later the chance has passed (no late entry)',
     obDoorForBars('BOSCHLTD', 'CE', bosch.filter((b) => b.endMs <= scan1030 + 300_000), '2026-11-30', 51625, scan1030 + 300_000 + 60_000, W)?.status === 'missed'
   );
+
+  // ── BOS / CHoCH (lib/order-blocks/structure.ts, 2026-12-01) — LuxAlgo / smartmoneyconcepts definition ──
+  // Swing highs: an OLDER one at 103 (bar 1) and the most recent at 102 (bar 2), both known by bar 5's close.
+  const barsCB: ObBar[] = [
+    bar(0, 100, 100.4, 99.8, 100.1),
+    bar(1, 100.1, 103, 100, 100.2),
+    bar(2, 100.2, 102, 100, 100.1),
+    bar(3, 100.1, 100.4, 99.8, 100.1),
+    bar(4, 100.1, 100.4, 99.8, 100.1),
+    bar(5, 100.1, 101.95, 100, 101.9),
+    bar(6, 101.9, 102.3, 101.8, 102.2), // small candle, CLOSES above 102 → the break
+    bar(7, 102.2, 102.6, 102.1, 102.5), // still above 102 — spent, not a new break
+    bar(8, 102.5, 103.4, 102.4, 103.2), // closes above the OLDER 103 swing — LuxAlgo never falls back to it
+    bar(9, 103.2, 103.5, 103, 103.3),
+  ];
+  const piv = (kind: 'high' | 'low', barIndex: number, price: number): ObPivot => ({
+    kind,
+    barIndex,
+    price,
+    knownAtMs: barsCB[5].endMs,
+    used: false,
+  });
+  const older = piv('high', 1, 103);
+  const hi = piv('high', 2, 102);
+  const cb = closeBreaks(barsCB, [older, hi], []);
+  check(
+    'structure: a plain CLOSE through the swing counts — no candle-strength test',
+    cb.length >= 1 && cb[0].breakBarIndex === 6 && cb[0].side === 'bullish' && cb[0].price === 102,
+    JSON.stringify(cb)
+  );
+  check('structure: a crossed swing is spent, and an OLDER uncrossed swing is never fallen back on (LuxAlgo)', cb.length === 1, JSON.stringify(cb));
+  const wickCB = barsCB.map((b, k) => (k >= 6 ? bar(k, 101.9, 102.5, 101.5, 101.95) : b));
+  check('structure: a WICK through the swing that closes back below is not a break', closeBreaks(wickCB, [hi], []).length === 0);
+  check('structure: a swing not yet confirmed by the previous close is not used', closeBreaks(barsCB, [{ ...hi, knownAtMs: barsCB[6].endMs }], []).length === 0);
+  const lo = { ...piv('low', 2, 99.8), kind: 'low' as const };
+  const down = closeBreaks(barsCB.map((b, k) => (k === 6 ? bar(6, 100, 100.1, 99.5, 99.6) : k > 6 ? bar(k, 99.6, 99.7, 99.4, 99.5) : b)), [], [lo]);
+  check('structure: bearish mirror — a close below the swing low is a down-break', down.length === 1 && down[0].side === 'bearish' && down[0].breakBarIndex === 6);
+  const cbk = (i: number, side: 'bullish' | 'bearish'): CloseBreak => ({ side, price: 100 + i, pivotBarIndex: i - 3, breakBarIndex: i, atMs: 1_000 * i });
+  const seq = structureBreaks([{ rule: '3/3', breaks: [cbk(10, 'bullish'), cbk(20, 'bullish'), cbk(30, 'bearish'), cbk(40, 'bearish'), cbk(50, 'bullish')] }]);
+  check(
+    'structure: same direction as the previous break = BOS; a break against it = CHoCH (LuxAlgo: trend < 0 ? CHoCH : BOS)',
+    seq.map((b) => b.kind).join(',') === 'BOS,BOS,CHoCH,BOS,CHoCH',
+    seq.map((b) => b.kind).join(',')
+  );
+  const both = structureBreaks([
+    { rule: '3/3', breaks: [cbk(30, 'bearish')] },
+    { rule: '3/2', breaks: [cbk(10, 'bullish'), cbk(30, 'bearish')] },
+  ]);
+  check(
+    'structure: both swing rules read together in time order; the same candle+side counts once (default kept)',
+    both.map((b) => `${b.kind}:${b.rule}`).join(',') === 'BOS:3/2,CHoCH:3/3',
+    both.map((b) => `${b.kind}:${b.rule}`).join(',')
+  );
+  {
+    // Real candles: BOSCHLTD 2026-11-30 up to 10:25 — the 10:15 candle closes through the 10:00 high (51,045).
+    const st33 = replayOrderBlocks('BOSCHLTD', 'fixture', upTo, OB_DEFAULT_CONFIG);
+    const st32 = replayOrderBlocks('BOSCHLTD', 'fixture', upTo, OB_DOOR_RULES[1].config);
+    const today = structureBreaks([
+      { rule: '3/3', breaks: closeBreaks(upTo, st33.highs, st33.lows) },
+      { rule: '3/2', breaks: closeBreaks(upTo, st32.highs, st32.lows) },
+    ]).filter((b) => b.atMs > day1130[0].startMs);
+    const up1015 = today.find((b) => b.price === 51045);
+    check(
+      'structure (real candles): BOSCHLTD 2026-11-30 — the 10:15 close through 51,045 is an up-break',
+      up1015?.side === 'bullish' && upTo[up1015.breakBarIndex].startMs === Date.parse('2026-11-30T10:15:00+05:30'),
+      JSON.stringify(today)
+    );
+  }
 
   // ── Streaming = batch, and replay at t shows nothing confirmed after t ──
   check(
