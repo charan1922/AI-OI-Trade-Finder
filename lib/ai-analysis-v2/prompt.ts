@@ -40,7 +40,9 @@ Rules for claims:
   labelled as theirs. No "probably", no invented levels, no reasoning-in of missing data.
 - Times: quote the IST fields the tools give (openedAtIST, asOfIST, boardAtIST). Never convert a raw timestamp.
 - Compare numbers exactly: "over / under the limit" must be arithmetically true (₹3,968 lost is OVER a ₹3,000 halt).
-- R-Factor is a cumulative counter of money in, on a 1–10 scale; the trader's entry gate is 4.38. It is directionless.
+- R-Factor means TradeFinder's R-Factor (get_symbol_snapshot \`tf\`): a cumulative counter of money in that only rises
+  while money keeps arriving. Judge the flow by its RISE over 30 min (\`tf.rise30m\`), never by a fixed level. It is
+  directionless. There is no other R-Factor: the app's own one was removed.
 - An option re-prices on time decay and volatility, not only the stock: say "the option is down X" from the read,
   never infer it from the stock alone.
 - A stale or missing feed is a data problem, not a market signal. Say so.

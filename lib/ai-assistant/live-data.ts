@@ -16,6 +16,37 @@ import { deriveSessionContext } from '@/lib/signals/session-context';
 import { loadFactorBaselines } from '@/lib/trade-suggest/engine';
 import { internalAuthHeaders } from '@/lib/trade-suggest/candidates';
 import { getSuggestions } from '@/lib/trade-suggest/store';
+import { getTfBoardsForDate } from '@/lib/tf-live/race';
+import { getLatestTfRFactorBySymbol } from '@/lib/tf-live/store';
+
+const hhmmIST = (iso: string) => new Date(new Date(iso).getTime() + 19_800_000).toISOString().slice(11, 16);
+
+/** TradeFinder's R-Factor for one symbol on `date`: latest value, Intraday Boost rank, 30-min rise. */
+async function tfRead(symbol: string, date: string): Promise<NonNullable<SymbolSnapshot['tf']>> {
+  const empty = { rFactor: null, rank: null, rFactor30mAgo: null, rise30m: null, boardAtIST: null };
+  try {
+    const boards = await getTfBoardsForDate(date);
+    const latestFull = await getLatestTfRFactorBySymbol();
+    const fullIsToday = latestFull.capturedAt != null && todayISTOf(latestFull.capturedAt) === date;
+    const last = boards.at(-1) ?? null;
+    // Prefer the full board (every symbol) when it is from this session; else the race board.
+    const rNow = (fullIsToday ? latestFull.bySymbol.get(symbol)?.rFactor : null) ?? last?.rFactor.get(symbol) ?? null;
+    const boardAt = fullIsToday && latestFull.capturedAt ? latestFull.capturedAt : (last?.capturedAt ?? null);
+    if (rNow == null || boardAt == null) return empty;
+    const nowMin = Number(hhmmIST(boardAt).slice(0, 2)) * 60 + Number(hhmmIST(boardAt).slice(3));
+    const ago = [...boards].reverse().find((b) => b.minuteIST <= nowMin - 30)?.rFactor.get(symbol) ?? null;
+    return {
+      rFactor: round(rNow),
+      rank: last?.rank.get(symbol) ?? null,
+      rFactor30mAgo: round(ago),
+      rise30m: ago == null ? null : round(rNow - ago),
+      boardAtIST: hhmmIST(boardAt),
+    };
+  } catch {
+    return empty;
+  }
+}
+const todayISTOf = (iso: string) => new Date(new Date(iso).getTime() + 19_800_000).toISOString().slice(0, 10);
 
 /** Same-process origin for internal route fetches (dev server on 5001). */
 export const SELF_ORIGIN = `http://127.0.0.1:${process.env.PORT ?? 5001}`;
@@ -128,12 +159,23 @@ export interface SymbolSnapshot {
     /** Intraday OI build metrics (session series). */
     sessionOiChangePct: number | null;
     oiUrgency: number | null;
-    /** R-Factor on the 1–10 scale + directional bias + factor agreement. */
+  };
+  /**
+   * TradeFinder's R-Factor — the ONLY R-Factor the trade selector uses (since 2026-08-13). The app's own
+   * R-Factor was removed from every AI input on 2026-12-01: AI Analysis v2 compared it with the retired
+   * 4.38 gate, read LUPIN 2026-11-30 as "money leaving" (App R 1.2–1.78) while TF's rose 3.04 → 4.73,
+   * tightened the stop three times and was shaken out before the target. Null fields = no TF reading.
+   */
+  tf?: {
+    /** TF R-Factor on its latest board for this session. A COUNTER: it only rises while money arrives. */
     rFactor: number | null;
-    rFactorBias: string | null;
-    rFactorConfidence: number | null;
-    /** Per-factor breakdown (label, score, vote, availability). */
-    factors: { label: string; score: number; vote: string; available: boolean }[] | null;
+    /** Rank on TF's Intraday Boost board (null = not on it). */
+    rank: number | null;
+    /** TF R-Factor ~30 min before the latest board, and the rise since — the selector's "climbing" read. */
+    rFactor30mAgo: number | null;
+    rise30m: number | null;
+    /** IST time of the board these come from. */
+    boardAtIST: string | null;
   };
   session?: {
     openRangeHigh: number | null;
@@ -247,17 +289,8 @@ export async function getSymbolSnapshot(symbolRaw: string): Promise<SymbolSnapsh
       turnover: round(row.turnover),
       sessionOiChangePct: round(row.sessionOiChangePct),
       oiUrgency: round(row.oiUrgency, 1),
-      rFactor: round(row.rFactor),
-      rFactorBias: row.rFactorBias,
-      rFactorConfidence: round(row.rFactorConfidence),
-      factors:
-        row.rFactors?.map((f) => ({
-          label: f.label,
-          score: round(f.score) ?? 0,
-          vote: f.vote,
-          available: f.available,
-        })) ?? null,
     },
+    tf: await tfRead(symbol, sessionDate),
     session: {
       openRangeHigh: round(sc.openRangeHigh),
       openRangeLow: round(sc.openRangeLow),

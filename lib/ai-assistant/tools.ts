@@ -97,8 +97,8 @@ export const TOOL_DEFS: OpenAI.Responses.Tool[] = [
     name: 'get_symbol_snapshot',
     description:
       'Deep-dive ONE stock right now: live quote row (LTP, change from open, spread, order-book imbalance, ' +
-      'futures OI + level vs 20-day avg, turnover, intraday OI build/urgency, R-Factor 1–10 with bias/confidence ' +
-      'and per-factor breakdown), opening-range price action (above/below/inside the 09:15–09:45 range, day ' +
+      'futures OI + level vs 20-day avg, turnover, intraday OI build/urgency), TradeFinder\'s R-Factor (`tf`: ' +
+      'latest value, Intraday Boost rank, rise over the last 30 min — the only R-Factor the selector uses), opening-range price action (above/below/inside the 09:15–09:45 range, day ' +
       'high/low from recorded 5-min bars), NSE combined futures+options OI change, and any /trade-suggest call ' +
       'made on it today. Post-market it returns the recorded closing snapshot (snapshot:true). Use for "how is ' +
       'X looking / should I still hold X / what changed on X" questions about a specific F&O stock.',
@@ -230,7 +230,7 @@ export async function executeTool(
           args,
           ok: result.found,
           summary: result.found
-            ? `Snapshot ${result.symbol}: LTP ${result.quote?.ltp ?? '—'}, R ${result.quote?.rFactor ?? '—'} (${result.snapshot ? 'closing snapshot' : 'live'})`
+            ? `Snapshot ${result.symbol}: LTP ${result.quote?.ltp ?? '—'}, TF R ${result.tf?.rFactor ?? '—'} (${result.snapshot ? 'closing snapshot' : 'live'})`
             : `No data for ${result.symbol}: ${result.reason ?? 'unknown'}`,
           data: result,
         },

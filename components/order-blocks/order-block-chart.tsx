@@ -30,6 +30,18 @@ import { fmtIstTime, fromChartTimeSec, parseIstOrIso, rupee, toChartTimeSec } fr
 import { useOrderBlocks } from './use-order-blocks';
 import { OrderBlockZonesPrimitive } from './zones-primitive';
 
+/** Header badge per data label: text + plain-English tooltip. */
+const DATA_LABEL: Record<OrderBlocksData['label'], { text: string; title: string; live: boolean }> = {
+  DELAYED: {
+    text: 'DELAYED · ≤5 min',
+    title:
+      'Market open. Recorded 5-min candles: each is stored about 10 seconds after it closes, so the newest one shown is at most ~5 minutes behind live. The candle still forming is never shown.',
+    live: true,
+  },
+  CLOSED: { text: 'SESSION CLOSED', title: "Today's market has closed — this is the recorded session.", live: false },
+  HISTORICAL: { text: 'HISTORICAL', title: 'A past session, as recorded.', live: false },
+};
+
 const STATE_LABEL: Record<ObState, string> = {
   confirmed_active: 'active — not yet revisited',
   retested: 'retested (price came back into it)',
@@ -168,10 +180,10 @@ export function OrderBlockChartView({
     <div className={shell}>
       <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
         <span
-          className={`rounded px-1.5 py-px font-bold ${data.label === 'DELAYED' ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-muted text-foreground'}`}
-          title="Recorded 5-min candles — up to one bar plus one poller cycle behind the market"
+          className={`rounded px-1.5 py-px font-bold ${DATA_LABEL[data.label].live ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-muted text-foreground'}`}
+          title={DATA_LABEL[data.label].title}
         >
-          {data.label}
+          {DATA_LABEL[data.label].text}
         </span>
         <span className="font-semibold text-foreground">
           {data.symbol} · {data.date} · 5-min ·{' '}

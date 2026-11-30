@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { todayIST } from '@/lib/market-data';
+import { isMarketHours, todayIST } from '@/lib/market-data';
 import { OB_ALGORITHM_VERSION, OB_DEFAULT_CONFIG, replayOrderBlocks } from '@/lib/order-blocks/engine';
 import type { OrderBlocksData, OrderBlocksSummary } from '@/lib/order-blocks/api';
 import { loadObBars, OB_SOURCE, summarizeOrderBlocks } from '@/lib/order-blocks/read';
@@ -64,8 +64,9 @@ export async function GET(req: Request) {
       symbol,
       date,
       asOf: new Date(asOfMs).toISOString(),
-      // Recorded candles lag the market by up to one 5-min bar + one poller cycle.
-      label: date === todayIST() ? 'DELAYED' : 'HISTORICAL',
+      // Today while the market is open: recorded candles, the newest completed bar ≤ ~5 min behind live
+      // (the poller stores each bar ~10 s after it closes). Today after the close: nothing is late.
+      label: date !== todayIST() ? 'HISTORICAL' : isMarketHours() ? 'DELAYED' : 'CLOSED',
       source: OB_SOURCE,
       algorithmVersion: OB_ALGORITHM_VERSION,
       config: OB_DEFAULT_CONFIG,

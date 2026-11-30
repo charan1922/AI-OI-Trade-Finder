@@ -78,7 +78,7 @@ export function heartbeatPrompt(lastNotes: readonly string[], lastQuiet: string 
       ? [
           `OPEN POSITION(S): ${openSymbols.join(', ')}. You MUST use_skill review_position for each and decide HOLD /`,
           'TIGHTEN / EXIT on the THESIS, not only on the stop: is the breakout still intact (price vs the level it broke —',
-          'back inside the opening range means it failed)? R-Factor now vs at entry? Supertrend with or against? Has the',
+          'back inside the opening range means it failed)? TradeFinder R-Factor still rising (tf.rise30m)? Has the',
           'move gone nowhere since entry? The guard only exits at the stop or target — judging the idea is YOUR job. If',
           'the thesis is broken, propose the exit (it runs by itself when exit is on Auto) and notify_operator with why.',
           'If it holds, stay quiet unless something changed.',

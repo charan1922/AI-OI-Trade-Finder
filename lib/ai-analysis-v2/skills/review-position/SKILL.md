@@ -8,24 +8,28 @@ description: Use when the operator asks how an open position is doing, when a po
 ## Why this exists
 
 The auto-trader's guard exits only at the stop, the target or the 15:12 square-off. It does not judge whether the
-idea is still alive. On 2026-10-30 INDIGO sat back inside its opening range for 40 minutes with R-Factor collapsed
-from the 4.38 entry gate to 1.55 and Supertrend against it; the guard said HOLD every pass and the loss grew. That
-judgement is your job.
+idea is still alive. On 2026-10-30 INDIGO sat back inside its opening range for 40 minutes; the guard said HOLD every
+pass and the loss grew. That judgement is your job.
+
+The opposite mistake costs as much. On 2026-11-30 LUPIN's TradeFinder R-Factor rose 3.04 → 4.73 while this review read a
+different (since removed) R-Factor as "money leaving", tightened the stop three times to 0.4% under price, and the trade
+was shaken out at +₹1,084 two hours before the stock reached its target. A rising TF R-Factor means the money is still
+there: do not tighten on a flow worry when `tf.rise30m` is positive.
 
 ## Workflow
 
 1. `read_data` source `auto_trade_today` → the open trade: entry spot, spot stop, target, premium fill, `openedAtIST`,
    mode (paper / approval / live). Quote `openedAtIST`; never convert a time yourself.
-2. `get_symbol_snapshot` for the symbol → live spot, R-Factor now, opening range, Supertrend, VWAP side.
+2. `get_symbol_snapshot` for the symbol → live spot, TradeFinder R-Factor (`tf`: now, rank, rise over 30 min), opening range, VWAP side. Supertrend is
+   not used (removed 2026-11-30) — ignore it if the snapshot carries it.
 3. Work out, from those two reads only:
    - R now = (spot − entry) ÷ |entry − stop|, sign by direction (a Put gains when spot falls);
    - distance to the stop in %;
    - is the breakout still intact? A long that broke the opening-range HIGH and is back below it has failed; a short
      that broke the LOW and is back above it has failed;
-   - R-Factor now vs the 4.38 entry gate;
-   - Supertrend with the trade or against it.
+   - Is TradeFinder's R-Factor still rising (`tf.rise30m` > 0)? Rising = money still arriving. Flat or null = say so.
 4. Decide one of:
-   - **EXIT** — the breakout failed AND one more thing agrees (R-Factor well below the gate, Supertrend against, no
+   - **EXIT** — the breakout failed AND one more thing agrees (TF R-Factor flat over 30 min, no
      progress since entry). Propose `exit`.
    - **TIGHTEN** — the trade is working and a real level now sits behind price. Propose `move_stop` (tighten only;
      the gate refuses moves inside the 0.35% noise band).

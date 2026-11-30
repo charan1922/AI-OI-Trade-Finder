@@ -44,8 +44,7 @@ function trimEntryPick(s: TradeSuggestion): Record<string, unknown> {
     strike: s.option?.strike ?? null,
     expiry: s.option?.expiryDate ?? null,
     score: s.score,
-    rFactor: s.rFactor,
-    confidence: s.rFactorConfidence,
+    // The app's own R-Factor is deliberately NOT sent (removed 2026-12-01); TradeFinder's is under `tf`.
     oiLevel: s.oiLevel,
     oiUrgency: s.oiUrgency,
     orBreakout: s.orBreakout,
@@ -118,8 +117,12 @@ export function buildScanContext(
       tilt: scan.tilt,
       signals: (scan.managedPositionSignals ?? [])
         .filter((signal) => managed.has(signal.symbol.toUpperCase()))
-        .map(({ supertrendAligned, ...signal }) => {
+        // The app's own R-Factor/confidence are dropped (2026-12-01): a held name's money flow is judged by
+        // TradeFinder's R-Factor in `tfCorroboration`, never by the retired app number.
+        .map(({ supertrendAligned, rFactor, confidence, ...signal }) => {
           void supertrendAligned;
+          void rFactor;
+          void confidence;
           return signal;
         }),
     };

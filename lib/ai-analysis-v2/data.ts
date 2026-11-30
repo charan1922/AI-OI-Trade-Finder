@@ -70,9 +70,9 @@ interface RaceRow {
 
 /**
  * Pure: every name on TF's board with WHY it was picked or rejected — the
- * selector's own ten checks (gateStrip mirrors selectTfCandidates check for
+ * selector's own nine checks (gateStrip mirrors selectTfCandidates check for
  * check; verify-tf-selector proves all-green ⇔ picked). This is how the chat can
- * confirm a check like "move started" (quiet/fading) or the Supertrend veto is
+ * confirm a check like "move started" (quiet/fading) is
  * REJECTING names, not just warning.
  */
 export function toScanVerdicts(body: {
@@ -123,7 +123,7 @@ const SOURCES: Record<string, Source> = {
   },
   scan_verdicts: {
     description:
-      "WHY each name on TF's board was PICKED or REJECTED right now — per stock, which of the selector's ten checks failed (e.g. 'move started' = quiet/fading rejected, 'Supertrend with it' = Supertrend veto), which could not be evaluated, and the plain-English reason. Use this to confirm a check is rejecting names, not just warning. Optional args.date YYYY-MM-DD for a past session.",
+      "WHY each name on TF's board was PICKED or REJECTED right now — per stock, which of the selector's nine checks failed (e.g. 'move started' = quiet/fading rejected, 'not chasing' = already ran 2+ normal days), which could not be evaluated, and the plain-English reason. Use this to confirm a check is rejecting names, not just warning. Optional args.date YYYY-MM-DD for a past session.",
     path: (a) => (a.date == null ? '/api/tf/race' : isDate(a.date) ? `/api/tf/race${qs({ date: a.date })}` : { error: 'date must be YYYY-MM-DD' }),
   },
   live_urgency: {

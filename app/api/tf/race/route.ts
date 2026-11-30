@@ -7,7 +7,6 @@ import { ENTRY_END_MIN, ENTRY_START_MIN } from '@/lib/auto-trade/config';
 import { getAutoTradeSettings } from '@/lib/auto-trade/settings';
 import { getTfBeaconsAt } from '@/lib/tf-live/beacon';
 import {
-  climberIntervals,
   climbingSince,
   droppedClimbers,
   firstNeed,
@@ -18,11 +17,11 @@ import {
   type SectorStrength,
   rPath,
   rTrend,
-  climbedStocks,
   type ClimbedStock,
   type DroppedClimber,
   type GateStrip,
 } from '@/lib/tf-live/board-view';
+import { dayClimbers, loadDayClimbers } from '@/lib/tf-live/day-climbers';
 import { TF_RACE_ENDPOINTS_SQL } from '@/lib/tf-live/endpoints';
 import { parseSectorScope, parseTfIndices, type TfBeacon } from '@/lib/tf-live/parse';
 import {
@@ -103,17 +102,8 @@ export async function GET(req: Request) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(historyDate)) {
         return NextResponse.json({ success: false, error: 'date must be YYYY-MM-DD' }, { status: 400 });
       }
-      const boards = await getTfBoardsForDate(historyDate);
-      // Today's eligibility list — the lot bands rarely change, and 'avoid' names
-      // never appear on /live (operator rule).
-      const eligible = new Set((await getTfEligibleSectors()).keys());
-      const lastBoardMinute = boards.at(-1)?.minuteIST ?? null;
-      return NextResponse.json({
-        success: true,
-        date: historyDate,
-        lastBoardMinute,
-        climbed: lastBoardMinute == null ? [] : dayClimbers(boards, lastBoardMinute, eligible),
-      });
+      const { lastBoardMinute, climbed } = await loadDayClimbers(historyDate);
+      return NextResponse.json({ success: true, date: historyDate, lastBoardMinute, climbed });
     }
 
     const today = todayIST();
@@ -132,28 +122,6 @@ export async function GET(req: Request) {
   } catch (error) {
     return NextResponse.json({ success: false, error: (error as Error).message }, { status: 500 });
   }
-}
-
-/** Exit confirmed only after this long out; shorter dips merge into one run. */
-const CLIMB_GRACE_MIN = 10;
-/** A closed run shorter than this is a blip and is not shown. */
-const CLIMB_MIN_STAY_MIN = 5;
-
-/** Every stock that entered TF Climbers on a day, ONCE each, with its runs —
- *  the same "in" test as the cockpit's WATCH/TAKE tiers, steadied for display
- *  (climbedStocks). 2026-10-08: 61 raw entries → 24 stocks. */
-function dayClimbers(
-  boards: Awaited<ReturnType<typeof getTfBoardsForDate>>,
-  asOfMin: number,
-  eligible: ReadonlySet<string>
-): ClimbedStock[] {
-  const raw = climberIntervals(boards, {
-    fromMin: RACE_WINDOW_START_MIN,
-    asOfMin,
-    topN: TF_RACE_MAX_RANK,
-    minDeltaR: LIVE_TF_SELECTOR_CONFIG.minDeltaR,
-  }).filter((c) => eligible.has(c.symbol));
-  return climbedStocks(raw, { asOfMin, graceMin: CLIMB_GRACE_MIN, minStayMin: CLIMB_MIN_STAY_MIN });
 }
 
 /**
@@ -345,7 +313,6 @@ async function buildBody(today: string, nowMin: number) {
         sinceEntryPct: ctx?.sinceEntryPct ?? null,
         stretch: ctx?.stretch ?? null,
         nseLists: ctx?.nseLists ?? null,
-        supertrendAligned: ctx?.supertrendAligned ?? null,
         breakout: ctx?.breakout ?? null,
         gates,
         needs,
@@ -419,9 +386,8 @@ interface TfBoardRow {
   stretch: Stretch | null;
   /** Which of /live's visible NSE lists the stock is in (null = lists unavailable / not today). */
   nseLists: NseListMembership | null;
-  supertrendAligned: boolean | null;
   breakout: boolean | null;
-  /** The ten selector checks, in its order — all true ⇔ the selector picks it. */
+  /** The nine selector checks, in its order — all true ⇔ the selector picks it. */
   gates: GateStrip;
   /** Plain English for the first check not passed, or null. */
   needs: string | null;

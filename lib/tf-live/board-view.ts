@@ -2,7 +2,7 @@
  * What the /live TF Climbers cockpit shows per name — pure, so CI can pin it.
  * Spec: docs/superpowers/specs/2026-10-08-tf-climbers-cockpit-design.md.
  *
- * gateStrip() mirrors selectTfCandidates() check for check: all ten true ⇔ the
+ * gateStrip() mirrors selectTfCandidates() check for check: all nine true ⇔ the
  * selector picks the name (verify-tf-selector.ts proves it), so the card can
  * never disagree with the auto-trader. Missing evidence is null (grey), never true.
  */
@@ -22,9 +22,7 @@ export interface GateStrip {
   notChasing: Gate;
   /** In /live's visible F&O OI Build-up or Most Active list (operator rule 2026-10-12). */
   inNseList: Gate;
-  /** ⑧ Supertrend(10,3) does not point against the trade (operator rule 2026-10-29). */
-  supertrend: Gate;
-  /** ⑨ The move has started and is not reversing — not 'quiet', not 'fading' (2026-10-29). */
+  /** ⑧ The move has started and is not reversing — not 'quiet', not 'fading' (2026-10-29). */
   fresh: Gate;
 }
 
@@ -38,7 +36,6 @@ export const GATE_ORDER = [
   'notExtended',
   'notChasing',
   'inNseList',
-  'supertrend',
   'fresh',
 ] as const;
 
@@ -51,7 +48,6 @@ export const GATE_LABEL: Record<keyof GateStrip, string> = {
   notExtended: 'not extended',
   notChasing: 'not chasing',
   inNseList: 'in OI / active list',
-  supertrend: 'Supertrend with it',
   fresh: 'move started',
 };
 
@@ -95,9 +91,7 @@ export function gateStrip(
           : ctx.nseLists.complete
             ? false
             : null,
-    // ⑧ A veto: only a KNOWN disagreement fails. Not-formed passes, exactly as the selector does.
-    supertrend: !cfg.rejectSupertrendAgainst ? true : ctx == null ? null : ctx.supertrendAligned !== false,
-    // ⑨ Same classification the selector uses (tfMoveFreshness); 'spent'/'unknown' pass.
+    // ⑧ Same classification the selector uses (tfMoveFreshness); 'spent'/'unknown' pass.
     fresh: ctx == null ? null : !cfg.rejectMoveProfiles.includes(tfMoveFreshness(ctx).profile),
   };
 }
@@ -133,8 +127,6 @@ export function firstNeed(g: GateStrip, ctx: TfSymbolContext | undefined, cfg: T
         return missing
           ? "NSE's live OI Build-up and Most Active lists (unavailable or stale)"
           : "a spot in /live's F&O OI Build-up or Most Active list (it is in neither right now)";
-      case 'supertrend':
-        return missing ? 'price data for Supertrend' : 'Supertrend(10,3) to turn with the trade (it points against it now)';
       case 'fresh': {
         if (missing || ctx == null) return 'price data since 09:45';
         const f = tfMoveFreshness(ctx);
@@ -290,7 +282,7 @@ export function realSectors(values: ReadonlyMap<string, number>): { name: string
 }
 
 /**
- * Sector strength — the 9th dot (operator, 2026-10-12): ADVISORY, NEVER a check. It is not in
+ * Sector strength — the "S" dot (operator, 2026-10-12): ADVISORY, NEVER a check. It is not in
  * GATE_ORDER, `allPass` ignores it, and the selector / auto-trader never read it, so a stock
  * climbs and is taken with or without it. It only says whether the stock's sector is moving
  * WITH the trade — up for a Call, down for a Put — and how strongly compared with the other
@@ -339,10 +331,10 @@ export function sectorStrength(
   return { name: sector.name, value: sector.value, state, rank, of: ours.length, topN };
 }
 
-/** The 9th dot's colour: green only for the strong case; hollow otherwise; grey = no reading. */
+/** The "S" dot's colour: green only for the strong case; hollow otherwise; grey = no reading. */
 export const sectorDot = (s: SectorStrength | null): Gate => (s == null ? null : s.state === 'top');
 
-/** Plain English for the 9th dot — never a % (the reading is TF's own unit). */
+/** Plain English for the "S" dot — never a % (the reading is TF's own unit). */
 export function describeSector(s: SectorStrength | null, side: 'CE' | 'PE'): string {
   if (s == null) return 'no sector reading for this stock';
   const label = s.name.replace(/^NIFTY /i, '').replace(/^NiFTY /, '');

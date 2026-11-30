@@ -40,13 +40,13 @@
  * TF's R-Factor is DIRECTIONLESS — it says "big money is here", never "this is
  * going up". CROMPTON topped TF's own board on 2026-08-07 while trading −6.39%.
  * Direction therefore comes from TF's own % change and the required opening-
- * range breakout. Supertrend was removed from this path on 2026-08-14 and brought
- * BACK as a veto on 2026-10-29 (operator: "do as the MiMo said"): check ⑧ rejects
- * a pick whose Supertrend(10,3) points AGAINST the trade. It never admits or ranks.
- * Recorded caveat: on the 47 graded TF-era suggestions (2026-08-13..10-13) the 9
- * Supertrend-disagree picks averaged +0.21R vs 0.00R for the 37 agreeing ones — the
- * local data did not support this veto; MiMo cited 14..28 Oct (not held locally).
- * Re-measure on graded outcomes before keeping or removing it (rejected.supertrendAgainst).
+ * range breakout. Supertrend is NOT used (removed 2026-08-14, back as a veto
+ * 2026-10-29, removed COMPLETELY 2026-11-30 by operator decision). Why: computed on
+ * today's bars only, its first direction is set by ONE candle (the 11th), so early in
+ * the session it reads the seed, not the trend — BOSCHLTD 2026-11-30 rallied +2% from
+ * 09:15, the 10:05 candle closed in its lower half, and the veto said "down" at 10:15
+ * and 10:30 while the stock ran to +8%. The local graded data never supported it
+ * either (9 disagree picks +0.21R vs 0.00R for 37 agreeing, 2026-08-13..10-13).
  *
  * ── PURITY ──────────────────────────────────────────────────────────────────
  *
@@ -65,14 +65,9 @@ import { classifyMoveFreshness, type MoveFreshness, type MoveProfile } from '@/l
 
 /** Per-symbol evidence the selector needs but cannot derive from the TF board. */
 export interface TfSymbolContext {
-  /** Supertrend(10,3) on today's completed 5-min bars agrees with the trade side. Check ⑧:
-   *  `false` REJECTS (operator 2026-10-29). `null` = not formed yet (supertrend() needs 12
-   *  completed 5-min bars, i.e. ~10:15) and PASSES — failing closed would forbid every entry 09:45–10:15, which
-   *  was never asked for; the reason line says it was not formed. */
-  supertrendAligned: boolean | null;
   /** Direction-aware move from today's 09:15 open (%), positive = our way. With
    *  sinceEntryPct it classifies the move (lib/trade-suggest/move-freshness.ts) for
-   *  check ⑨ — quiet vs spent depends on it. REQUIRED so no builder forgets it. */
+   *  check ⑧ — quiet vs spent depends on it. REQUIRED so no builder forgets it. */
   dayMovePct: number | null;
   /** True when price has cleared the 30-MIN opening range (09:15–09:45) in the
    *  trade's direction. Back to 30 min on 2026-10-09 (operator: "make ORB 30
@@ -99,7 +94,7 @@ export interface TfSymbolContext {
    *  (lib/nse/live-lists.ts). Read by check ⑦. REQUIRED so no builder can forget it;
    *  null (lists unavailable or stale) REJECTS as unknown — never as "in neither". */
   nseLists: NseListMembership | null;
-  /** ADVISORY "trend day" chart shape (lib/tf-live/trend-shape.ts) — the /live card's 10th
+  /** ADVISORY "trend day" chart shape (lib/tf-live/trend-shape.ts) — the /live card's "T"
    *  dot. The selector NEVER reads it; optional so the live scanner need not build it. */
   trendShape?: TrendShape | null;
 }
@@ -125,9 +120,7 @@ export interface TfSelectorConfig {
   requireNseList: boolean;
   /** Rank cut-off WITHIN each visible list (e.g. 10 = top 10). Null = the whole visible list. */
   maxNseListRank: number | null;
-  /** ⑧ Reject when Supertrend(10,3) points against the trade (operator 2026-10-29). */
-  rejectSupertrendAgainst: boolean;
-  /** ⑨ Move-freshness profiles that REJECT (operator 2026-10-29: 'quiet' = nothing has started
+  /** ⑧ Move-freshness profiles that REJECT (operator 2026-10-29: 'quiet' = nothing has started
    *  since 09:45, 'fading' = buying into the unwind). 'spent' and 'unknown' stay warnings. */
   rejectMoveProfiles: readonly MoveProfile[];
   /** Cap on returned candidates. */
@@ -173,11 +166,9 @@ export interface TfSelectorRejections {
   listsUnknown: number;
   /** Every list was read and the stock is in none of them. */
   notInNseLists: number;
-  /** ⑧ Supertrend(10,3) points against the trade. */
-  supertrendAgainst: number;
-  /** ⑨ Flat since 09:45 with no big day move — nothing has started yet. */
+  /** ⑧ Flat since 09:45 with no big day move — nothing has started yet. */
   quietMove: number;
-  /** ⑨ Moving AGAINST the trade since 09:45 — buying into the unwind. */
+  /** ⑧ Moving AGAINST the trade since 09:45 — buying into the unwind. */
   fadingMove: number;
 }
 
@@ -203,13 +194,12 @@ const emptyRejections = (): TfSelectorRejections => ({
   chasing: 0,
   listsUnknown: 0,
   notInNseLists: 0,
-  supertrendAgainst: 0,
   quietMove: 0,
   fadingMove: 0,
 });
 
 /**
- * Check ⑨'s classification. Both inputs are already direction-aware (positive =
+ * Check ⑧'s classification. Both inputs are already direction-aware (positive =
  * our way), so they are handed to classifyMoveFreshness as a 'bullish' move —
  * the same thresholds the trader's evidence uses, never a second definition.
  */
@@ -250,11 +240,9 @@ export const DEFAULT_TF_SELECTOR_CONFIG: TfSelectorConfig = {
   // blocks EICHERMOT and TCS (losers) and RELIANCE (a winner), passes the 8-Oct trend trades.
   requireNseList: true,
   maxNseListRank: null,
-  // Operator rule 2026-10-29 ("do as the MiMo said"). MiMo's case: 15 Oct M&M, BHARTIARTL, OFSS,
-  // NESTLEIND (Supertrend disagreeing, two flat-line, OFSS "buying into the unwind") all missed.
-  // Local graded data (2026-08-13..10-13): quiet+fading 3 trades, all lost; Supertrend-disagree
-  // 9 trades averaged BETTER than agree. Judge forward via the rejection counts.
-  rejectSupertrendAgainst: true,
+  // Operator rule 2026-10-29 ("do as the MiMo said"). MiMo's case: 15 Oct (two flat-line names,
+  // OFSS "buying into the unwind"). Local graded data (2026-08-13..10-13): quiet+fading 3 trades,
+  // all lost. Judge forward via the rejection counts. (Its Supertrend veto was removed 2026-11-30.)
   rejectMoveProfiles: ['quiet', 'fading'],
   maxCandidates: 7,
 };
@@ -266,8 +254,8 @@ export const LIVE_TF_SELECTOR_CONFIG: TfSelectorConfig = {
 
 /**
  * RETEST watch-list eligibility (operator 2026-11-19, lib/order-blocks/retest.ts): the SAME
- * selector — ① climbing, ② moving, options pool, not chasing (stretch), in OI/active list,
- * Supertrend veto — with the four checks that demand a breakout RIGHT NOW switched off,
+ * selector — ① climbing, ② moving, options pool, not chasing (stretch), in OI/active list —
+ * with the four checks that demand a breakout RIGHT NOW switched off,
  * because a pullback into the zone fails them by design: our ORB, TF beacon, "not extended"
  * (since-09:45 cap) and "move started" (quiet/fading). One definition of every check.
  */
@@ -287,9 +275,8 @@ export const RETEST_TF_SELECTOR_CONFIG: TfSelectorConfig = {
  * best N" is TF's own ranking rather than a re-derived one.
  *
  * REQUIRED MISSING EVIDENCE IS A REJECTION. A null breakout or premium pool
- * drops the name. Supertrend (⑧) and freshness (⑨) are VETOES, not requirements: a
- * known disagreement / quiet / fading move rejects, a not-yet-formed reading passes
- * (stated in the reasons). This module never treats "we could
+ * drops the name. Freshness (⑧) is a VETO, not a requirement: a known quiet / fading
+ * move rejects. This module never treats "we could
  * not check" as "it passed", which is the same fail-closed rule the risk gates
  * keep.
  */
@@ -327,7 +314,7 @@ export function selectTfCandidates(
       continue;
     }
 
-    // ③ Breakout. (Supertrend is check ⑧, a veto — see below.)
+    // ③ Breakout.
     if (cfg.requireBreakout && ctx.breakout !== true) {
       if (ctx.breakout == null) rejected.breakoutUnknown++;
       else rejected.noBreakout++;
@@ -392,14 +379,7 @@ export function selectTfCandidates(
       }
     }
 
-    // ⑧ Supertrend veto (operator rule 2026-10-29). Only a KNOWN disagreement rejects;
-    //    a not-yet-formed Supertrend (< 12 completed bars, before ~10:15) passes — see TfSymbolContext.
-    if (cfg.rejectSupertrendAgainst && ctx.supertrendAligned === false) {
-      rejected.supertrendAgainst++;
-      continue;
-    }
-
-    // ⑨ The move must have STARTED and must not be reversing (operator rule 2026-10-29):
+    // ⑧ The move must have STARTED and must not be reversing (operator rule 2026-10-29):
     //    'quiet' = flat since 09:45 with no big day move; 'fading' = against the trade since 09:45.
     const fresh = tfMoveFreshness(ctx);
     if (cfg.rejectMoveProfiles.includes(fresh.profile)) {
@@ -440,9 +420,6 @@ export function selectTfCandidates(
               .filter(Boolean)
               .join(' · ') || 'none (check switched off)'}`,
         `not chasing: 09:15 candle ${ctx.stretch.firstCandle.toFixed(2)}× a normal day, ${ctx.stretch.fromPrevCloseAdr.toFixed(2)}× from yesterday's close`,
-        ctx.supertrendAligned == null
-          ? 'Supertrend(10,3) not formed yet (needs 12 five-min bars, ~10:15) — no veto'
-          : 'Supertrend(10,3) agrees with the trade',
         `move ${fresh.profile}: ${fresh.detail}`,
       ],
     });
@@ -471,7 +448,6 @@ export function describeRejections(r: TfSelectorRejections, considered: number, 
     [r.chasing, "move already made (long opening candle or 2+ normal days from yesterday's close)"],
     [r.notInNseLists, "not in /live's F&O OI Build-up or Most Active list"],
     [r.listsUnknown, "NSE's OI Build-up / Most Active lists unavailable or stale"],
-    [r.supertrendAgainst, 'Supertrend(10,3) points against the trade'],
     [r.quietMove, 'flat since 09:45 — nothing has started yet'],
     [r.fadingMove, 'reversing against the trade since 09:45 (buying into the unwind)'],
   ];

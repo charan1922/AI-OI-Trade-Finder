@@ -31,8 +31,10 @@ export interface OrderBlocksData {
   date: string;
   /** ISO time the replay was cut at. */
   asOf: string;
-  /** DELAYED = today's recorded candles (≤ one bar + one poller cycle behind); HISTORICAL = a past session. */
-  label: 'DELAYED' | 'HISTORICAL';
+  /** DELAYED = today, market open: recorded candles, each stored ~10 s after it closes, so the newest
+   *  completed bar is at most ~5 min behind live. CLOSED = today, after the close (the session is over,
+   *  nothing is late). HISTORICAL = a past session. */
+  label: 'DELAYED' | 'CLOSED' | 'HISTORICAL';
   source: string;
   algorithmVersion: string;
   config: ObConfig;
