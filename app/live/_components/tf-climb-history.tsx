@@ -10,6 +10,7 @@
  */
 import { Clock3, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { OrderBlockPeek } from '@/components/order-blocks';
 
 interface ClimbedStock {
   symbol: string;
@@ -33,6 +34,9 @@ interface ClimbersResponse {
 const TODAY = 'today';
 const POLL_SESSION_MS = 30_000;
 const POLL_IDLE_MS = 5 * 60_000;
+/** Order-block popup: today's chart refreshes each minute while open (candles land every 5 min). */
+const OB_LIVE_REFRESH_MS = 60_000;
+const todayIst = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
@@ -91,6 +95,8 @@ export function TfClimbHistory() {
   const inCount = climbers.filter((c) => c.lastExitedAt == null).length;
   // "Live" only when the data really is today's — off-hours the route serves the last session.
   const live = day === TODAY && data?.stale !== true;
+  // The session the chips belong to — the order-block chart shows that same day.
+  const chartDate = day === TODAY ? (data?.date ?? todayIst()) : day;
 
   return (
     <section className="rounded-lg border border-border bg-card">
@@ -144,22 +150,35 @@ export function TfClimbHistory() {
                   href={`https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(c.symbol)}&interval=5`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title={`${c.symbol} — in TF Climbers ${runsText}${
-                    c.runs.length > 1 ? ` (${c.runs.length} separate runs)` : ''
-                  }; best rank #${c.bestRank}. Open chart.`}
+                  aria-label={`${c.symbol} — open the TradingView chart`}
                   className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:bg-muted/50 ${
                     stillIn ? 'border-violet-400/50 bg-violet-500/5' : 'border-border bg-muted/20'
                   }`}
                 >
                   <span className={`h-1.5 w-1.5 rounded-full ${stillIn && live ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
-                  <span className="font-semibold text-foreground">{c.symbol}</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {hhmm(c.firstEnteredAt)}→{stillIn ? (live ? 'in' : 'close') : hhmm(c.lastExitedAt!)}
+                  {/* PC: hover the name for that day's 5-min order-block chart. No direction is passed —
+                      this list does not record whether the stock climbed as a Call or a Put. */}
+                  <OrderBlockPeek
+                    symbol={c.symbol}
+                    date={chartDate}
+                    refreshMs={live ? OB_LIVE_REFRESH_MS : undefined}
+                    className="font-semibold text-foreground"
+                  />
+                  {/* The run details stay as a native tooltip, but off the name so they never cover the chart. */}
+                  <span
+                    className="inline-flex items-center gap-1"
+                    title={`${c.symbol} — in TF Climbers ${runsText}${
+                      c.runs.length > 1 ? ` (${c.runs.length} separate runs)` : ''
+                    }; best rank #${c.bestRank}. Click to open the TradingView chart.`}
+                  >
+                    <span className="tabular-nums text-muted-foreground">
+                      {hhmm(c.firstEnteredAt)}→{stillIn ? (live ? 'in' : 'close') : hhmm(c.lastExitedAt!)}
+                    </span>
+                    {c.runs.length > 1 && (
+                      <span className="rounded bg-muted px-0.5 tabular-nums text-muted-foreground">×{c.runs.length}</span>
+                    )}
+                    <span className="tabular-nums text-muted-foreground/70">#{c.bestRank}</span>
                   </span>
-                  {c.runs.length > 1 && (
-                    <span className="rounded bg-muted px-0.5 tabular-nums text-muted-foreground">×{c.runs.length}</span>
-                  )}
-                  <span className="tabular-nums text-muted-foreground/70">#{c.bestRank}</span>
                 </a>
               );
             })}
