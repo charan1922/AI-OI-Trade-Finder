@@ -46,6 +46,21 @@ possible inside 5,000 Fyers calls/day.
    with-trade zone is thesis damage worth an exit review; never by itself a reason to enter; never overrides gates.
    The standalone narrator (`COMMENTARY_SYSTEM`) is unchanged.
 
+3. `/live` TF Climbers (2026-11-30): TAKE and Watch rows — hover the stock name on a PC, tap the row on a phone —
+   show the same chart for today (refreshes each minute while open) plus the nearest-zone read for the row's
+   direction (`direction=bullish|bearish` on the API → `summary`, measured from the last completed 5-min close).
+
+**Reusable module (2026-11-30):** `components/order-blocks/` — `OrderBlockChart` (symbol + date, optional `asOf`
+replay, `direction`, Entry/SL/Target, `refreshMs`), `OrderBlockChartView` (bring your own data), `OrderBlockPeek`
+(hover popup), `useOrderBlocks` (abort- and stale-response-safe, so date pickers / replays can drive it),
+`useCanHover`. The API contract is `lib/order-blocks/api.ts`, which the route is type-checked against. History
+pages can use it for any date `fyers_candles` still holds (the recorder keeps 20 sessions).
+
+**Cross-check (2026-11-30):** `scripts/compare-order-blocks.ts` ports the detection half of the open-source
+`smartmoneyconcepts` library (MIT, smc.py @1b62fd6) and pairs every break of structure by the swing it broke;
+each difference is labelled with the documented rule that explains it, and anything unexplained prints as CHECK
+(exit 1). `--self-test` checks the port against hand-worked cases. 2026-11-04/05/06/09: 0 CHECK over 2,726 breaks.
+
 ## Entry stop-risk gate OFF
 
 `ENTRY_STOP_RISK_GATE = false` (`lib/trade-suggest/config.ts`): no refusal for modelled loss at the chart stop
