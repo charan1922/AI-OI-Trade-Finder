@@ -112,6 +112,8 @@ export interface TfSelectorConfig {
   requireBreakout: boolean;
   /** Require TF's breakout beacon in the trade's direction (BULL for CE, BEAR for PE). */
   requireTfBeacon: boolean;
+  /** ⑥ "Don't chase" on/off. When off, the stretch reading is not required at all (door 2). */
+  requireNotChasing: boolean;
   /** Reject when the 09:15 candle's range is at least this many normal days (ADR). */
   maxFirstCandleAdr: number;
   /** Reject when the move from the previous close (trade direction) is at least this many ADRs. */
@@ -232,6 +234,7 @@ export const DEFAULT_TF_SELECTOR_CONFIG: TfSelectorConfig = {
   // Operator rule 2026-10-09 ("don't chase"): COLPAL (09:15 candle 1.62×, ran 2.92×) and
   // TCS (1.54×, 2.37×) were bought after the move and lost ₹6,352; every good entry of
   // 2026-10-06/08 sat at ≤ 1.02× and ≤ 1.85×. On 1,458 spot breakouts it blocks 0.8%.
+  requireNotChasing: true,
   maxFirstCandleAdr: 1.25,
   maxFromPrevCloseAdr: 2.0,
   // Operator rule 2026-10-12: the stock must be in /live's visible "F&O OI Build-up" or
@@ -264,6 +267,22 @@ export const RETEST_TF_SELECTOR_CONFIG: TfSelectorConfig = {
   requireBreakout: false,
   requireTfBeacon: false,
   maxSinceEntryPct: Number.POSITIVE_INFINITY,
+  rejectMoveProfiles: [],
+};
+
+/**
+ * DOOR 2 — order-block entry eligibility (operator 2026-12-01, lib/order-blocks/ob-door.ts): the SAME
+ * selector with every CHART-TIMING check switched off — our ORB, TF beacon, "not extended", "don't chase"
+ * and "move started" — because the order block and its confirmation candle replace them. The TF
+ * participation checks stay: ① still climbing, ② moving, options pool, in the OI / Most Active list.
+ * BOSCHLTD 2026-11-30 failed only "don't chase" (2.6× a normal day) at 10:30 and then ran to +8%.
+ */
+export const OB_DOOR_TF_SELECTOR_CONFIG: TfSelectorConfig = {
+  ...DEFAULT_TF_SELECTOR_CONFIG,
+  requireBreakout: false,
+  requireTfBeacon: false,
+  maxSinceEntryPct: Number.POSITIVE_INFINITY,
+  requireNotChasing: false,
   rejectMoveProfiles: [],
 };
 
@@ -350,16 +369,18 @@ export function selectTfCandidates(
     // ⑥ Don't chase (operator rule 2026-10-09). ⑤ only sees the move since 09:45; a
     //    stock that made its whole move between 09:15 and 09:45 (COLPAL: a 09:15 candle
     //    1.62× its normal day) slipped through it. Unknown REJECTS, counted apart.
-    if (ctx.stretch == null || ctx.stretch.firstCandle == null) {
-      rejected.stretchUnknown++;
-      continue;
-    }
-    if (
-      ctx.stretch.firstCandle >= cfg.maxFirstCandleAdr ||
-      ctx.stretch.fromPrevCloseAdr >= cfg.maxFromPrevCloseAdr
-    ) {
-      rejected.chasing++;
-      continue;
+    if (cfg.requireNotChasing) {
+      if (ctx.stretch == null || ctx.stretch.firstCandle == null) {
+        rejected.stretchUnknown++;
+        continue;
+      }
+      if (
+        ctx.stretch.firstCandle >= cfg.maxFirstCandleAdr ||
+        ctx.stretch.fromPrevCloseAdr >= cfg.maxFromPrevCloseAdr
+      ) {
+        rejected.chasing++;
+        continue;
+      }
     }
 
     // ⑦ Must be in /live's visible F&O OI Build-up or Most Active list (operator rule
@@ -419,7 +440,9 @@ export function selectTfCandidates(
             ]
               .filter(Boolean)
               .join(' · ') || 'none (check switched off)'}`,
-        `not chasing: 09:15 candle ${ctx.stretch.firstCandle.toFixed(2)}× a normal day, ${ctx.stretch.fromPrevCloseAdr.toFixed(2)}× from yesterday's close`,
+        !cfg.requireNotChasing || ctx.stretch == null || ctx.stretch.firstCandle == null
+          ? 'not-chasing check off (order-block door)'
+          : `not chasing: 09:15 candle ${ctx.stretch.firstCandle.toFixed(2)}× a normal day, ${ctx.stretch.fromPrevCloseAdr.toFixed(2)}× from yesterday's close`,
         `move ${fresh.profile}: ${fresh.detail}`,
       ],
     });

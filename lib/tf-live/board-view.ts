@@ -73,8 +73,9 @@ export function gateStrip(
     // but only when there is context at all.
     notExtended: ctx == null ? null : ctx.sinceEntryPct == null ? true : ctx.sinceEntryPct < cfg.maxSinceEntryPct,
     // Missing daily range or 09:15 candle is grey — and the selector rejects it (⑥).
-    notChasing:
-      ctx?.stretch == null || ctx.stretch.firstCandle == null
+    notChasing: !cfg.requireNotChasing
+      ? true
+      : ctx?.stretch == null || ctx.stretch.firstCandle == null
         ? null
         : ctx.stretch.firstCandle < cfg.maxFirstCandleAdr && ctx.stretch.fromPrevCloseAdr < cfg.maxFromPrevCloseAdr,
     // In either visible list = green. In none with every list read = red. A list that was

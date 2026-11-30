@@ -100,6 +100,8 @@ function trimEntryPick(s: TradeSuggestion): Record<string, unknown> {
     // 'retest' = a code-triggered order-block retest (zone stop, fixed 2R target).
     entryKind: s.entryKind ?? 'breakout',
     retestCall: s.retest?.call ?? null,
+    // 'order-block' = door 2: fresh order block + confirmation candle (zone stop, fixed 2R target).
+    obDoorCall: s.obDoor?.call ?? null,
     eligible: Boolean(s.option?.premium && s.plan.slSpot != null),
   };
 }

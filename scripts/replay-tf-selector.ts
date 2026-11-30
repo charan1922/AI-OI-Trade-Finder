@@ -35,7 +35,9 @@ process.loadEnvFile('.env.local');
 import { prisma } from '@/lib/db';
 import { getTfBoardsForDate, tfCandidatesAtMinute, type TfBoardAt } from '@/lib/tf-live/race';
 import { getTfEligibleSectors } from '@/lib/trade-suggest/candidates';
-import { DEFAULT_TF_SELECTOR_CONFIG, selectTfCandidates, type TfSelectorConfig, type TfSymbolContext } from '@/lib/tf-live/selector';
+import { DEFAULT_TF_SELECTOR_CONFIG, OB_DOOR_TF_SELECTOR_CONFIG, selectTfCandidates, type TfSelectorConfig, type TfSymbolContext } from '@/lib/tf-live/selector';
+import { obDoorForBars } from '@/lib/order-blocks/ob-door';
+import { retestSpotPlan } from '@/lib/order-blocks/retest';
 import { firstNeed, gateStrip, GATE_LABEL, GATE_ORDER } from '@/lib/tf-live/board-view';
 import { getTfBeaconsAt } from '@/lib/tf-live/beacon';
 import { dayMoveFromBars, loadDayBaselines, orbBreak, sinceEntryFromBars } from '@/lib/tf-live/context';
@@ -49,7 +51,7 @@ import { MIN_RISK_PCT, TF_RACE_MAX_RANK, TRAIL_R } from '@/lib/trade-suggest/con
 import { DEFAULT_SETTINGS } from '@/lib/auto-trade/config';
 import { getAutoTradeSettings } from '@/lib/auto-trade/settings';
 import { TF_RACE_ENDPOINTS_SQL } from '../lib/tf-live/endpoints';
-import { OB_DEFAULT_CONFIG, replayOrderBlocks, type ObConfig } from '@/lib/order-blocks/engine';
+import { OB_DEFAULT_CONFIG, replayOrderBlocks } from '@/lib/order-blocks/engine';
 import { loadObBars, OB_SOURCE, summarizeOrderBlocks } from '@/lib/order-blocks/read';
 
 const q = (sql: string, ...p: unknown[]) =>
@@ -111,42 +113,15 @@ async function obVeto(
   return { blocked: false, why: '' };
 }
 
-//   REPLAY_OB_DOOR=off|3|2|both   SECOND ENTRY DOOR (operator 2026-12-01, an OR path): a TF top-N name that is
-//     still climbing, moving, has the options pool and is in the OI / active list — but fails the chart-timing
-//     checks (ORB, beacon, not extended, not chasing, move started) — may still enter when an order block ON ITS
-//     SIDE was confirmed in the last OB_DOOR_FRESH_MIN minutes under the 3/3 rule, the 3/2 rule, or either.
-//     Same stop, trail, daily cap and halt as door 1. Zones from bars completed before the entry bar only.
+//   REPLAY_OB_DOOR=on   DOOR 2 exactly as the live engine runs it (operator 2026-12-01): eligibility through
+//     OB_DOOR_TF_SELECTOR_CONFIG (TF participation checks on, chart-timing checks off), names not already picked
+//     by door 1 at that minute, the trigger from lib/order-blocks/ob-door.ts (fresh order block under 3/3 or 3/2,
+//     confirmed by the NEXT candle, first scan after it), plan = zone stop + TARGET_RR. One shared code path, so a
+//     replay result and a live pick cannot drift. Zones only from bars completed before the scan.
 const OB_DOOR = (process.env.REPLAY_OB_DOOR ?? 'off').trim();
-if (!['off', '3', '2', 'both'].includes(OB_DOOR)) throw new Error(`REPLAY_OB_DOOR must be off, 3, 2 or both (got "${OB_DOOR}")`);
-const OB_DOOR_FRESH_MIN = 15;
-//   REPLAY_OB_BODY_ATR=1.0   breakout-candle strength for door 2 (body ≥ k × ATR14); default = the engine's.
-const OB_DOOR_BODY_ATR = process.env.REPLAY_OB_BODY_ATR ? Number(process.env.REPLAY_OB_BODY_ATR) : OB_DEFAULT_CONFIG.minBodyAtr;
-//   REPLAY_OB_CONFIRM=on|off  door 2 also needs the LAST CLOSED candle to close the trade's way (green for CE).
-const OB_DOOR_CONFIRM = (process.env.REPLAY_OB_CONFIRM ?? 'on').trim() !== 'off';
-const OB_DOOR_RULES: ObConfig[] = (
-  OB_DOOR === '3' ? [{ ...OB_DEFAULT_CONFIG, left: 3, right: 3 }]
-  : OB_DOOR === '2' ? [{ ...OB_DEFAULT_CONFIG, left: 3, right: 2 }]
-  : OB_DOOR === 'both' ? [{ ...OB_DEFAULT_CONFIG, left: 3, right: 3 }, { ...OB_DEFAULT_CONFIG, left: 3, right: 2 }]
-  : []
-).map((c) => ({ ...c, minBodyAtr: OB_DOOR_BODY_ATR }));
-
-/** Door 2: a fresh order block on the trade's side, confirmed within OB_DOOR_FRESH_MIN before the entry bar. */
-async function obDoor(symbol: string, date: string, side: 'CE' | 'PE', entryTs: number): Promise<string | null> {
-  const asOf = entryTs * 1000;
-  const { bars } = await loadObBars(symbol, date, asOf);
-  const dayStart = bars.find((b) => b.date === date)?.startMs ?? Number.POSITIVE_INFINITY;
-  const want = side === 'CE' ? 'bullish' : 'bearish';
-  for (const cfg of OB_DOOR_RULES) {
-    const state = replayOrderBlocks(symbol, OB_SOURCE, bars, cfg);
-    const z = state.blocks.find(
-      (b) => b.side === want && b.confirmedAtMs > dayStart && b.confirmedAtMs <= asOf &&
-        asOf - b.confirmedAtMs <= OB_DOOR_FRESH_MIN * 60_000 &&
-        (b.state === 'confirmed_active' || b.state === 'retested')
-    );
-    if (z) return `${cfg.left}/${cfg.right} ${want} ${z.zoneLow}-${z.zoneHigh} @${hhmm(istMin(z.confirmedAtMs))}`;
-  }
-  return null;
-}
+if (!['off', 'on'].includes(OB_DOOR)) throw new Error(`REPLAY_OB_DOOR must be off or on (got "${OB_DOOR}")`);
+// The live door's window is the runtime auto-trade entry window — read from the settings in main().
+let DOOR_WINDOW = { startMin: 9 * 60 + 45, endMin: 11 * 60 };
 
 const istMin = (ms: number): number => {
   const p = new Intl.DateTimeFormat('en-IN', {
@@ -201,6 +176,8 @@ async function main(): Promise<void> {
     MAX_TRADES_PER_DAY = (await getAutoTradeSettings()).maxTradesPerDay;
     MAX_TRADES_SOURCE = 'live app setting';
   }
+  const live = await getAutoTradeSettings();
+  DOOR_WINDOW = { startMin: live.entryStartMin, endMin: live.entryEndMin };
   const dates = (await q(
     `SELECT DISTINCT date(datetime(capturedAt,'+5 hours','+30 minutes')) d
      FROM tf_live_captures WHERE endpoint IN (${TF_RACE_ENDPOINTS_SQL}) AND status='success' ORDER BY d`
@@ -211,7 +188,7 @@ async function main(): Promise<void> {
   console.log('\n' + '═'.repeat(92));
   console.log('  TF RUNNING RACE SELECTOR — REPLAY');
   console.log(`  ${dates.length} session(s) with TF captures: ${dates.join(', ')}`);
-  console.log(`  1R = ₹${RISK_RUPEES.toLocaleString('en-IN')} · stop ${MIN_RISK_PCT}% · trail ${TRAIL_R}R · max ${MAX_TRADES_PER_DAY} trades/day (${MAX_TRADES_SOURCE}) · OB veto ${OB_VETO} · OB door ${OB_DOOR} (body ≥ ${OB_DOOR_BODY_ATR}×ATR, confirm candle ${OB_DOOR_CONFIRM ? 'on' : 'off'})`);
+  console.log(`  1R = ₹${RISK_RUPEES.toLocaleString('en-IN')} · stop ${MIN_RISK_PCT}% · trail ${TRAIL_R}R · max ${MAX_TRADES_PER_DAY} trades/day (${MAX_TRADES_SOURCE}) · OB veto ${OB_VETO} · OB door ${OB_DOOR}`);
   console.log('═'.repeat(92));
 
   const trades: Trade[] = [];
@@ -352,43 +329,36 @@ async function main(): Promise<void> {
         if (dayPnl <= -DEFAULT_SETTINGS.dailyLossHaltRupees) halted = true;
       }
 
-      // ── Door 2 (order block), only after door 1 had its turn at this minute ──
-      if (OB_DOOR !== 'off') {
-        for (const runner of race.runners) {
-          if (takenToday.has(runner.symbol) || runner.deltaR == null || runner.pctChange == null) continue;
-          if (door2Seen.has(runner.symbol)) continue;
-          const ctx = context.get(runner.symbol);
-          const g = gateStrip(runner.deltaR, runner.pctChange, ctx, SELECTOR_CFG);
-          // The TF participation checks still apply; only the chart-timing checks are replaced by the zone.
-          if (!(g.climbing && g.moving && g.pool && g.inNseList)) continue;
-          const side: 'CE' | 'PE' = runner.pctChange > 0 ? 'CE' : 'PE';
-          const sb = (bySym.get(runner.symbol) ?? []).filter((b) => b.high > 0);
+      // ── Door 2 (order block), only after door 1 had its turn at this minute — the live engine's code ──
+      if (OB_DOOR === 'on') {
+        const door1 = new Set(candidates.map((c) => c.symbol));
+        const eligibleNow = selectTfCandidates(race.runners, context, OB_DOOR_TF_SELECTOR_CONFIG).candidates.filter(
+          (c) => !door1.has(c.symbol)
+        );
+        for (const c of eligibleNow) {
+          if (takenToday.has(c.symbol) || door2Seen.has(c.symbol)) continue;
+          const sb = (bySym.get(c.symbol) ?? []).filter((b) => b.high > 0);
           const entryTs = sb.find((b) => istMin(b.bucketTs * 1000) >= em)?.bucketTs;
           if (entryTs == null) continue;
-          const prior = sb.filter((b) => b.bucketTs < entryTs);
-          if (prior.length < 10) continue;
-          const why = await obDoor(runner.symbol, date, side, entryTs);
-          if (why == null) continue;
-          if (OB_DOOR_CONFIRM) {
-            const last = prior.at(-1)!;
-            if (side === 'CE' ? !(last.close > last.open) : !(last.close < last.open)) continue;
-          }
           const entry = sb.find((b) => b.bucketTs === entryTs)!.open;
           if (!(entry > 0)) continue;
-          const plan = buildSpotPlan(side, entry, sb, deriveSessionContext(prior), entryTs, { atrMult: 0, minRiskPct: MIN_RISK });
-          if (plan.slSpot == null) continue;
-          const res = walk(side, entry, plan.slSpot, sb, entryTs);
+          const { bars: obBars } = await loadObBars(c.symbol, date, entryTs * 1000);
+          const item = obDoorForBars(c.symbol, c.side, obBars, date, entry, entryTs * 1000, DOOR_WINDOW);
+          if (item?.status !== 'triggered') continue;
+          const plan = retestSpotPlan(item, entry);
+          const res = walk(c.side, entry, plan.slSpot, sb, entryTs);
           if (res == null) continue;
-          door2Seen.add(runner.symbol);
+          door2Seen.add(c.symbol);
+          const why = `${item.rule} ${item.side === 'CE' ? 'bullish' : 'bearish'} ${item.zoneLow}-${item.zoneHigh} @${item.zoneConfirmedAt}, confirmed by ${item.confirmedBy}`;
           // Every door-2 signal is recorded with what it WOULD have made, taken or not, so the door is judged
-          // on its own signals — not only on the ones the 2-trades-a-day cap happened to leave room for.
+          // on its own signals — not only on the ones the daily cap happened to leave room for.
           const capped = halted || dayTrades.length >= MAX_TRADES_PER_DAY;
-          door2All.push({ date, symbol: runner.symbol, side, entryMin: em, entry, stop: plan.slSpot, r: res.r, exit: res.exit, why, taken: !capped });
+          door2All.push({ date, symbol: c.symbol, side: c.side, entryMin: em, entry, stop: plan.slSpot, r: res.r, exit: res.exit, why, taken: !capped });
           if (capped) continue;
-          takenToday.add(runner.symbol);
+          takenToday.add(c.symbol);
           const t: Trade = {
-            date, symbol: runner.symbol, side, entryMin: em, entry, stop: plan.slSpot, r: res.r, exit: res.exit,
-            tfR: runner.rFactorNow, deltaR: runner.deltaR, premCr: ctx?.premValueCr ?? 0, door: 2, why,
+            date, symbol: c.symbol, side: c.side, entryMin: em, entry, stop: plan.slSpot, r: res.r, exit: res.exit,
+            tfR: c.tfRFactor, deltaR: c.deltaR, premCr: c.premValueCr, door: 2, why,
           };
           dayTrades.push(t); trades.push(t);
           dayPnl += res.r * RISK_RUPEES;
@@ -419,7 +389,7 @@ async function main(): Promise<void> {
     const d1 = trades.filter((t) => t.door === 1);
     const avg = (ts: Trade[]) => (ts.length ? ts.reduce((x, t) => x + t.r, 0) / ts.length : 0);
     console.log(`
-  DOOR 2 (order block, rule ${OB_DOOR}): ${d2.length} trade(s), ${d2.filter((t) => t.r > 0).length} won, avg ${avg(d2) >= 0 ? '+' : ''}${avg(d2).toFixed(3)}R, total ${inr(d2.reduce((x, t) => x + t.r * RISK_RUPEES, 0))}`);
+  DOOR 2 (order block): ${d2.length} trade(s), ${d2.filter((t) => t.r > 0).length} won, avg ${avg(d2) >= 0 ? '+' : ''}${avg(d2).toFixed(3)}R, total ${inr(d2.reduce((x, t) => x + t.r * RISK_RUPEES, 0))}`);
     const allR = door2All.map((x) => x.r);
     const mean = allR.length ? allR.reduce((a, v) => a + v, 0) / allR.length : 0;
     const se = allR.length > 1 ? Math.sqrt(allR.reduce((a, v) => a + (v - mean) ** 2, 0) / (allR.length - 1) / allR.length) : 0;

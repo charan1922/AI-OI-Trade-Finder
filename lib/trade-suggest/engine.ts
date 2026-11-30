@@ -22,6 +22,7 @@
 import { orderBlockRead } from '@/lib/order-blocks/read';
 import { buildRetestWatchlist, retestSpotPlan, type RetestWatchItem } from '@/lib/order-blocks/retest';
 import { saveRetestWatchlist } from '@/lib/order-blocks/retest-store';
+import { buildObDoorList, type ObDoorItem } from '@/lib/order-blocks/ob-door';
 import { setupScore } from '@/app/live/_lib/setup-score';
 import type { LiveQuoteResponse, LiveUrgencyRow } from '@/app/live/_lib/types';
 import { prisma } from '@/lib/db';
@@ -94,6 +95,7 @@ import {
   describeRejections,
   selectTfCandidates,
   RETEST_TF_SELECTOR_CONFIG,
+  OB_DOOR_TF_SELECTOR_CONFIG,
   type TfCandidate,
   type TfSymbolContext,
 } from '@/lib/tf-live/selector';
@@ -616,6 +618,46 @@ export async function runTradeSuggest(
     console.warn(`${TAG} retest watch-list failed: ${(error as Error).message}`);
   }
 
+  // ── DOOR 2: order block + confirmation candle (operator 2026-12-01, lib/order-blocks/ob-door.ts) ──
+  // Names that pass the TF participation checks but not the breakout set (chart-timing checks off) enter
+  // when a fresh order block on their side is confirmed by the next candle — at the first scan after it.
+  // Priced and gated exactly like every other pick. Best-effort: a failure never touches door 1 or retests.
+  const obDoorTriggered = new Map<string, ObDoorItem>();
+  try {
+    const ltpBySymbol = new Map(quotes.rows.map((r) => [r.symbol, r.ltp ?? null] as const));
+    const entrySettings = await getAutoTradeSettings();
+    const doorWindow = { startMin: entrySettings.entryStartMin, endMin: entrySettings.entryEndMin };
+    const names = tf.obDoorCandidates.filter((c) => !tfBySymbol.has(c.symbol));
+    const doorItems = await buildObDoorList(
+      names.map((c) => ({ symbol: c.symbol, side: c.side })),
+      date,
+      Date.now(),
+      ltpBySymbol,
+      doorWindow
+    );
+    base.obDoorList = doorItems;
+    for (const item of doorItems) {
+      const cand = names.find((c) => c.symbol === item.symbol);
+      if (item.status !== 'triggered' || !cand || tfBySymbol.has(item.symbol)) continue;
+      obDoorTriggered.set(item.symbol, item);
+      tfBySymbol.set(item.symbol, cand);
+      base.tfSelection?.selected.push({
+        symbol: cand.symbol,
+        side: cand.side,
+        tfRFactor: cand.tfRFactor,
+        tfRankNow: cand.tfRankNow,
+        deltaR: cand.deltaR,
+        premValueCr: cand.premValueCr,
+        kind: 'order-block',
+      });
+    }
+    if (doorItems.length > 0) {
+      console.log(`${TAG} order-block door: ${doorItems.map((d) => `${d.symbol} ${d.side} ${d.rule} ${d.status}`).join(', ')}`);
+    }
+  } catch (error) {
+    console.warn(`${TAG} order-block door failed: ${(error as Error).message}`);
+  }
+
   // Real bid/ask for the few TF candidates. Since the Fyers migration (ea74b3e,
   // 2026-10-06) the quote rows carry no order book (bid/ask/spreadPct null) and a
   // null spread reads as "illiquid" below — which rejected EVERY TF candidate
@@ -817,11 +859,14 @@ export async function runTradeSuggest(
     }
     const a14 = atr(s.bars);
     const retest = retestTriggered.get(r.symbol) ?? null;
-    // A triggered order-block retest is planned off its zone: stop one tick past the
-    // far edge, fixed 2R target (lib/order-blocks/retest.ts). Breakouts are unchanged.
+    const obDoor = obDoorTriggered.get(r.symbol) ?? null;
+    // A triggered order-block retest — and a door-2 order-block entry — is planned off its zone: stop at
+    // the far edge, fixed 2R target (lib/order-blocks/retest.ts). Breakouts are unchanged.
     const plan = retest
       ? retestSpotPlan(retest, ltp)
-      : buildSpotPlan(side, ltp, s.bars, s.or, fyersBucketFor(Date.now()), {
+      : obDoor
+        ? retestSpotPlan(obDoor, ltp)
+        : buildSpotPlan(side, ltp, s.bars, s.or, fyersBucketFor(Date.now()), {
           atr: a14,
           atrMult: SL_ATR_MULT,
         });
@@ -1034,8 +1079,9 @@ export async function runTradeSuggest(
       },
       // Advisory order-block read at the planned entry (operator 2026-11-19).
       orderBlocks: await orderBlockRead(r.symbol, date, s.direction, r.ltp ?? plan.entrySpot),
-      entryKind: retest ? 'retest' : 'breakout',
+      entryKind: retest ? 'retest' : obDoor ? 'order-block' : 'breakout',
       retest,
+      obDoor,
     });
   }
 
@@ -1120,6 +1166,8 @@ async function buildTfSelection(
   candidates: TfCandidate[];
   /** Names that pass the RETEST eligibility (breakout-only checks off) but not the breakout set. */
   retestCandidates: TfCandidate[];
+  /** Names that pass DOOR 2's eligibility (chart-timing checks off) but not the breakout set. */
+  obDoorCandidates: TfCandidate[];
   summary: TfSelectionSummary;
 }> {
   const nowMin = istMinutesNow();
@@ -1127,11 +1175,13 @@ async function buildTfSelection(
     tradeable: false;
     candidates: TfCandidate[];
     retestCandidates: TfCandidate[];
+    obDoorCandidates: TfCandidate[];
     summary: TfSelectionSummary;
   } => ({
     tradeable: false,
     candidates: [],
     retestCandidates: [],
+    obDoorCandidates: [],
     summary: { available: false, reason, boardAgeMin: null, considered: 0, selected: [] },
   });
 
@@ -1177,6 +1227,7 @@ async function buildTfSelection(
         tradeable: true,
         candidates: [],
         retestCandidates: [],
+        obDoorCandidates: [],
         summary: { available: true, reason: regime.reason, boardAgeMin: ageMin, considered: race.runners.length, selected: [] },
       };
     }
@@ -1230,10 +1281,14 @@ async function buildTfSelection(
   const retestCandidates = selectTfCandidates(race.runners, context, RETEST_TF_SELECTOR_CONFIG).candidates.filter(
     (c) => !breakoutSet.has(c.symbol)
   );
+  const obDoorCandidates = selectTfCandidates(race.runners, context, OB_DOOR_TF_SELECTOR_CONFIG).candidates.filter(
+    (c) => !breakoutSet.has(c.symbol)
+  );
   return {
     tradeable: true,
     candidates: result.candidates,
     retestCandidates,
+    obDoorCandidates,
     summary: {
       available: true,
       reason: describeRejections(result.rejected, result.considered, result.candidates.length),

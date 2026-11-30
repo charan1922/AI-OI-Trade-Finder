@@ -1,8 +1,10 @@
 /**
  * Pure checks for the order-block detector (lib/order-blocks/engine.ts).
- * Every candle below is SYNTHETIC — hand-built to exercise one rule — never
- * market data. Run in CI via verify-quant-shadow.ts.
+ * Every candle below is SYNTHETIC — hand-built to exercise one rule — EXCEPT the door-2 regression,
+ * which replays the real recorded BOSCHLTD 2026-11-30 candles (scripts/fixtures/boschltd-2026-11-30-ob.json).
+ * Run in CI via verify-quant-shadow.ts.
  */
+import { readFileSync } from 'node:fs';
 import {
   createObEngine,
   OB_DEFAULT_CONFIG,
@@ -14,7 +16,8 @@ import {
 } from '../lib/order-blocks/engine';
 import { summarizeOrderBlocks } from '../lib/order-blocks/read';
 import { pickRetestZone, retestItem, retestSpotPlan } from '../lib/order-blocks/retest';
-import { DEFAULT_TF_SELECTOR_CONFIG, RETEST_TF_SELECTOR_CONFIG } from '../lib/tf-live/selector';
+import { DEFAULT_TF_SELECTOR_CONFIG, OB_DOOR_TF_SELECTOR_CONFIG, RETEST_TF_SELECTOR_CONFIG } from '../lib/tf-live/selector';
+import { OB_DOOR_RULES, obDoorForBars, obDoorItem, pickObDoorZone } from '../lib/order-blocks/ob-door';
 import { TARGET_RR } from '../lib/trade-suggest/config';
 
 export type CheckFn = (name: string, ok: boolean, detail?: string) => void;
@@ -279,6 +282,80 @@ export function runOrderBlockChecks(check: CheckFn): void {
     'retest: eligibility differs from the breakout selector ONLY in the four breakout-only checks',
     diff === 'maxSinceEntryPct,rejectMoveProfiles,requireBreakout,requireTfBeacon',
     diff
+  );
+
+  // ── Door 2: order block + confirmation candle (lib/order-blocks/ob-door.ts, 2026-12-01) ──
+  // Zone confirmed at 10:00 (the breakout candle closed then); the NEXT candle is 10:00–10:05.
+  const dbar = (hhmm: string, o: number, c: number): ObBar => {
+    const t = at(hhmm);
+    return { startMs: t, endMs: t + 300_000, open: o, high: Math.max(o, c) + 0.1, low: Math.min(o, c) - 0.1, close: c, volume: 1000 };
+  };
+  const greenNext = [dbar('09:55', 100.5, 101.5), dbar('10:00', 101.5, 102.0)];
+  const redNext = [dbar('09:55', 100.5, 101.5), dbar('10:00', 101.5, 101.2)];
+  check('door 2: no candle after the breakout yet → WAITING', obDoorItem('SYN', 'CE', '3/3', zone(), [greenNext[0]], 101.6, at('10:02'), W).status === 'waiting');
+  const d2 = obDoorItem('SYN', 'CE', '3/2', zone(), greenNext, 102, at('10:05'), W);
+  check(
+    'door 2: next candle closes green, first scan after it → TRIGGERED, stop = zone low',
+    d2.status === 'triggered' && d2.confirmedBy === '10:00' && d2.stopSpot === 100 && d2.rule === '3/2' && /BUY CE/.test(d2.call)
+  );
+  check('door 2: next candle closes red → NO ENTRY (no confirmation)', obDoorItem('SYN', 'CE', '3/3', zone(), redNext, 101.2, at('10:05'), W).status === 'no-confirmation');
+  check(
+    'door 2: only the first scan after the confirmation candle may act (one bar later → MISSED)',
+    obDoorItem('SYN', 'CE', '3/3', zone(), greenNext, 102, at('10:10'), W).status === 'triggered' &&
+      obDoorItem('SYN', 'CE', '3/3', zone(), greenNext, 102, at('10:11'), W).status === 'missed'
+  );
+  check('door 2: price at/through the stop → BROKEN', obDoorItem('SYN', 'CE', '3/3', zone(), greenNext, 100, at('10:05'), W).status === 'broken');
+  check('door 2: no live price → MISSED, never a guess', obDoorItem('SYN', 'CE', '3/3', zone(), greenNext, null, at('10:05'), W).status === 'missed');
+  check('door 2: a zone closed through → BROKEN', obDoorItem('SYN', 'CE', '3/3', zone({ state: 'invalidated', invalidatedAtMs: at('10:20') }), greenNext, 102, at('10:05'), W).status === 'broken');
+  check(
+    'door 2: a confirmation candle starting at/after the window end → EXPIRED',
+    obDoorItem('SYN', 'CE', '3/3', zone({ confirmedAtMs: at('11:00') }), [dbar('11:00', 101.5, 102)], 102, at('11:05'), W).status === 'expired'
+  );
+  const bearNext = [dbar('10:00', 100.8, 100.2)];
+  const d2bear = obDoorItem('SYN', 'PE', '3/3', zone({ side: 'bearish' }), bearNext, 100.2, at('10:05'), W);
+  check('door 2: bearish mirror — red confirmation, stop at the zone high', d2bear.status === 'triggered' && d2bear.stopSpot === 101);
+  check(
+    'door 2: a GREEN next candle does not confirm a PUT',
+    obDoorItem('SYN', 'PE', '3/3', zone({ side: 'bearish' }), greenNext, 100.2, at('10:05'), W).status === 'no-confirmation'
+  );
+  check('door 2: uses the latest same-side zone confirmed today inside the window', pickObDoorZone(zones, 'CE', at('09:15'), W)?.id === 'b');
+  check(
+    'door 2: rules are the engine default (3/3) and the 3/2 variant, nothing else changed',
+    OB_DOOR_RULES.length === 2 &&
+      OB_DOOR_RULES[0].config === OB_DEFAULT_CONFIG &&
+      JSON.stringify({ ...OB_DOOR_RULES[1].config, right: 3 }) === JSON.stringify(OB_DEFAULT_CONFIG) &&
+      OB_DOOR_RULES[1].config.right === 2
+  );
+  const doorDiff = (Object.keys(DEFAULT_TF_SELECTOR_CONFIG) as (keyof typeof DEFAULT_TF_SELECTOR_CONFIG)[])
+    .filter((k) => JSON.stringify(DEFAULT_TF_SELECTOR_CONFIG[k]) !== JSON.stringify(OB_DOOR_TF_SELECTOR_CONFIG[k]))
+    .sort()
+    .join(',');
+  check(
+    'door 2: eligibility differs from the breakout selector ONLY in the five chart-timing checks',
+    doorDiff === 'maxSinceEntryPct,rejectMoveProfiles,requireBreakout,requireNotChasing,requireTfBeacon',
+    doorDiff
+  );
+  check('door 2: the breakout selector still requires "don\'t chase"', DEFAULT_TF_SELECTOR_CONFIG.requireNotChasing === true && RETEST_TF_SELECTOR_CONFIG.requireNotChasing === true);
+
+  // Real-candle regression: BOSCHLTD 2026-11-30 (the trade order-block.com took, door 1 blocked by "don't chase").
+  const fx = JSON.parse(readFileSync('scripts/fixtures/boschltd-2026-11-30-ob.json', 'utf8')) as {
+    bars: [string, number, number, number, number, number, number][];
+  };
+  const bosch = fx.bars.map(([date, ts, o, h, l, c, v]) => ({ date, startMs: ts * 1000, endMs: ts * 1000 + 300_000, open: o, high: h, low: l, close: c, volume: v }));
+  const scan1030 = Date.parse('2026-11-30T10:30:00+05:30');
+  const upTo = bosch.filter((b) => b.endMs <= scan1030);
+  const real = obDoorForBars('BOSCHLTD', 'CE', upTo, '2026-11-30', 51375, scan1030, W);
+  check(
+    'door 2 (real candles): BOSCHLTD 2026-11-30 10:30 → TRIGGERED on the 3/2 zone 50,720–50,870 confirmed by the 10:20 candle',
+    real?.status === 'triggered' && real.rule === '3/2' && real.zoneLow === 50720 && real.zoneHigh === 50870 && real.confirmedBy === '10:20',
+    JSON.stringify(real)
+  );
+  const day1130 = upTo.filter((b) => b.date === '2026-11-30');
+  const only33 = pickObDoorZone(replayOrderBlocks('BOSCHLTD', 'fixture', upTo, OB_DEFAULT_CONFIG).blocks, 'CE', day1130[0].startMs, W);
+  check('door 2 (real candles): the 3/3 rule alone finds NO bullish zone that morning — why 3/2 is in the door', only33 === null);
+  check(
+    'door 2 (real candles): one bar later the chance has passed (no late entry)',
+    obDoorForBars('BOSCHLTD', 'CE', bosch.filter((b) => b.endMs <= scan1030 + 300_000), '2026-11-30', 51625, scan1030 + 300_000 + 60_000, W)?.status === 'missed'
   );
 
   // ── Streaming = batch, and replay at t shows nothing confirmed after t ──
