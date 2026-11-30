@@ -12,7 +12,6 @@ description: Use when the operator asks why a specific stock was not taken, or w
    - our ORB + TF beacon: price must have broken the 30-min opening range the trade's way;
    - not extended / not chasing: the move must not already be spent;
    - in OI / active list: the name must be visible on NSE's F&O OI Build-up or Most Active lists;
-   - Supertrend with it: a Supertrend pointing against the trade vetoes it;
    - move started: flat or fading since 09:45 is refused.
 4. Quote the `why` line as it is.
 5. Optional: `get_symbol_snapshot` to show the live move — label it context, not a reason the selector used.

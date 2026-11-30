@@ -13,6 +13,10 @@
         "mcp-remote",
         "https://mcp.dhan.co/mcp"
       ]
+    },
+    "nse-bhavcopy": {
+      "type": "http",
+      "url": "https://mcp.nseindia.in/bhavcopy/cm/mcp"
     }
   }
 }

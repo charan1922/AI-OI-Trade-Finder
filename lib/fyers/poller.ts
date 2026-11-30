@@ -156,6 +156,8 @@ interface PollerState {
   lastMasterContractsAlertDate: string | null;
   /** Last date the once-a-day trade-suggest scorecard (review.ts) ran. */
   lastScorecardDate: string | null;
+  /** Today's end-of-day Climbed Stocks candle backfill (runEodClimberBackfill). */
+  climberBackfill: { date: string; attempts: number; done: boolean; running: boolean } | null;
   /** Guards against a slow autonomous capture overlapping the next one — so the
    *  scan's Dhan/NSE calls can never be issued concurrently (rate-limit safety). */
   captureRunning: boolean;
@@ -192,6 +194,7 @@ function getState(): PollerState {
     lastMasterContractsAttemptMs: null,
     lastMasterContractsAlertDate: null,
     lastScorecardDate: null,
+    climberBackfill: null,
     captureRunning: false,
     captureSkips: 0,
     lastCapture: null,
@@ -383,6 +386,9 @@ export async function runFyersCycle(
     // recorded candles once, after close. Reads local candles only — no API,
     // no AI, no cost — and never runs during market hours.
     if (isAutonomousServer()) void runEodScorecard(state);
+    // Full-day candles for the day's Climbed Stocks (one data call each), so the
+    // /live order-block charts cover stocks that climbed late or left early.
+    if (isAutonomousServer()) void runEodClimberBackfill(state);
     // Pre-open token warm-up (08:40–09:15 IST ticks): both broker tokens exist
     // BEFORE 09:00 without any page being opened. Fire-and-forget; window/day
     // gating lives inside. Note: a PAUSED poller skips this branch entirely —
@@ -995,6 +1001,66 @@ async function runEodMasterContractsSync(state: PollerState): Promise<void> {
         // alerting is best-effort
       }
     }
+  }
+}
+
+/** End-of-day climbers backfill: at most this many attempts a day (Fyers refusal latch / outage). */
+const CLIMBER_BACKFILL_MAX_ATTEMPTS = 3;
+
+/**
+ * End-of-day candle backfill for the day's Climbed Stocks (operator, 2026-11-30).
+ *
+ * Under the Fyers Standard plan the cycle records 5-min EQ candles only for the
+ * priority set (open trades + current TF candidates), so a stock that climbed
+ * late has no day at all (TORNTPHARM entered at 15:30) and one that left early
+ * stops where it left (HAL out at 13:59) — and its /live order-block chart is
+ * empty or cut short. One history call returns the whole day, so after the
+ * close each climbed stock costs ONE data call (~20–25 a day against the
+ * 4,500 gate), normal lane, through the counted gate like every Fyers call.
+ *
+ * The list is the SAME one /live shows (loadDayClimbers). Every climbed stock
+ * is fetched — including ones already recorded — because one call is cheaper
+ * than guessing which recorded days are complete. Once per calendar day after
+ * 16:00 IST, autonomous server only; a day with no TF captures (weekend,
+ * holiday) has no climbers and costs nothing. Best-effort; never throws.
+ */
+async function runEodClimberBackfill(state: PollerState): Promise<void> {
+  const istNow = new Date(Date.now() + (330 + new Date().getTimezoneOffset()) * 60_000);
+  if (istNow.getHours() < 16) return; // after the 15:30 close, the closing bar is final at Fyers
+  const istToday = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
+  if (state.climberBackfill?.date !== istToday) {
+    state.climberBackfill = { date: istToday, attempts: 0, done: false, running: false };
+  }
+  const job = state.climberBackfill;
+  if (job.done || job.running || job.attempts >= CLIMBER_BACKFILL_MAX_ATTEMPTS) return;
+  job.running = true;
+  job.attempts += 1;
+  try {
+    const { loadDayClimbers } = await import('@/lib/tf-live/day-climbers');
+    const { climbed } = await loadDayClimbers(istToday);
+    let stored = 0;
+    const failed: string[] = [];
+    for (const { symbol } of climbed) {
+      try {
+        const bars = await fetchHistory5m(toEqSymbol(symbol), istToday);
+        if (bars.length > 0) stored += await upsertCandles(symbol, 'EQ', istToday, bars);
+      } catch (err) {
+        failed.push(`${symbol} (${(err as Error).message})`);
+      }
+    }
+    job.done = failed.length === 0;
+    if (climbed.length > 0) {
+      console.log(
+        `${TAG} EOD climbers backfill ${istToday}: ${climbed.length} climbed stocks, ${stored} EQ bars stored` +
+          (failed.length > 0
+            ? `; ${failed.length} failed (attempt ${job.attempts}/${CLIMBER_BACKFILL_MAX_ATTEMPTS}): ${failed.join(', ')}`
+            : '')
+      );
+    }
+  } catch (err) {
+    console.warn(`${TAG} EOD climbers backfill failed (attempt ${job.attempts}/${CLIMBER_BACKFILL_MAX_ATTEMPTS}): ${(err as Error).message}`);
+  } finally {
+    job.running = false;
   }
 }
 

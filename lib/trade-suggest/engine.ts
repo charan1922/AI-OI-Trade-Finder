@@ -72,7 +72,6 @@ import { loadMarketSideways } from '@/lib/tf-live/market-sideways-data';
 import {
   dayMoveFromBars,
   loadDayBaselines,
-  MIN_BARS_FOR_TREND,
   orbBreak,
   sinceEntryFromBars,
 } from '@/lib/tf-live/context';
@@ -958,13 +957,6 @@ export async function runTradeSuggest(
               : `TF breakout check (${r.breakout.grade}): ${r.breakout.detail}`,
           ]
         : []),
-      ...(st != null
-        ? [
-            factors.supertrendAligned
-              ? `Supertrend(10,3) agrees: ${st.direction === 'up' ? 'uptrend' : 'downtrend'} on the 5-min, line ${st.line.toFixed(2)}`
-              : `⚠ Supertrend(10,3) disagrees (${st.direction === 'up' ? 'uptrend' : 'downtrend'} on the 5-min) — misaligned picks went 0/3 on the replay benchmark`,
-          ]
-        : []),
       ...(vw != null
         ? [
             `${side === 'CE' ? (ltp > vw ? 'above' : '⚠ below') : ltp < vw ? 'below' : '⚠ above'} session VWAP ${vw.toFixed(2)}`,
@@ -1210,14 +1202,8 @@ async function buildTfSelection(
     const bars = await getFyersCandles(runner.symbol, date, 'EQ').catch(() => [] as StoredFyersBar[]);
     const sc = deriveSessionContext(bars);
     const ltp = row?.ltp ?? null;
-    // Supertrend on COMPLETED bars only (the forming bucket excluded, as for consolidation) —
-    // the same reading the /live card builds in tf-live/context.ts. Null until it has formed.
-    const completed = bars.filter((b) => b.high > 0 && b.bucketTs < fyersBucketFor(Date.now()));
-    const st = completed.length >= MIN_BARS_FOR_TREND ? supertrend(completed) : null;
     context.set(runner.symbol, {
-      // Check ⑧ — a VETO since 2026-10-29 (operator): a known disagreement rejects.
-      supertrendAligned: st == null ? null : side === 'CE' ? st.direction === 'up' : st.direction === 'down',
-      // Check ⑨ — with sinceEntryPct, classifies the move (quiet / fading reject).
+      // Check ⑧ — with sinceEntryPct, classifies the move (quiet / fading reject).
       dayMovePct: dayMoveFromBars(bars, ltp, side),
       // The GATE is the 30-min range (operator, 2026-10-09); 15-min is a recorded shadow.
       breakout: orbBreak(side, ltp, sc.openRangeComplete, sc.openRangeHigh, sc.openRangeLow),

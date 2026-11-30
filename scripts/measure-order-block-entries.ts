@@ -13,11 +13,15 @@
  * here is optimistic for an option buyer. Within a bar, the stop is assumed hit
  * BEFORE the target (conservative); a bar that opens through the stop exits at
  * its open (gap). Run: pnpm exec tsx scripts/measure-order-block-entries.ts
+ * OB_SWING=3/3 (left/right candles that confirm a swing; default = the shipped config) compares swing rules.
  */
 import Database from 'better-sqlite3';
 import { OB_DEFAULT_CONFIG, replayOrderBlocks, type ObBar, type OrderBlock } from '../lib/order-blocks/engine';
 
 const db = new Database('data/project-r.db', { readonly: true });
+const SWING = (process.env.OB_SWING ?? `${OB_DEFAULT_CONFIG.left}/${OB_DEFAULT_CONFIG.right}`).split('/').map(Number);
+if (SWING.length !== 2 || !SWING.every((n) => Number.isInteger(n) && n >= 1)) throw new Error('OB_SWING must look like 3/2');
+const OB_CONFIG = { ...OB_DEFAULT_CONFIG, left: SWING[0], right: SWING[1] };
 const IST = 19_800_000;
 const minuteOf = (ms: number) => {
   const d = new Date(ms + IST);
@@ -96,7 +100,7 @@ for (const symbol of symbols) {
   }));
   let state;
   try {
-    state = replayOrderBlocks(symbol, 'local', all, OB_DEFAULT_CONFIG);
+    state = replayOrderBlocks(symbol, 'local', all, OB_CONFIG);
   } catch {
     continue; // out-of-order / revised rows for this symbol — skip, never patch
   }
@@ -163,7 +167,7 @@ function stats(ts: Trade[]) {
 
 const dates = [...fullSessions].sort();
 const half = dates[Math.floor(dates.length / 2)];
-console.log(`Sessions (full): ${dates.length}  ${dates[0]} → ${dates.at(-1)}  · zones confirmed 09:45–11:00: ${zonesInWindow}`);
+console.log(`Swing rule ${OB_CONFIG.left} left / ${OB_CONFIG.right} right · Sessions (full): ${dates.length}  ${dates[0]} → ${dates.at(-1)}  · zones confirmed 09:45–11:00: ${zonesInWindow}`);
 console.log(`Retest never came before 11:00: ${retestNoFill}\n`);
 for (const method of ['breakout', 'retest'] as const) {
   for (const v of ['time', 'target2R'] as Variant[]) {

@@ -189,9 +189,9 @@ check('scan_verdicts: names WHICH check rejected each stock (proof a fix is gati
         side: 'CE',
         rankNow: 6,
         tradeable: false,
-        blockedBy: 'Supertrend(10,3) to turn with the trade',
+        blockedBy: "room left — already 2.60× a normal day from yesterday's close (max 2×)",
         needs: null,
-        gates: { ...allTrue, supertrend: false, pool: null },
+        gates: { ...allTrue, notChasing: false, pool: null },
       },
     ],
   }) as {
@@ -204,13 +204,13 @@ check('scan_verdicts: names WHICH check rejected each stock (proof a fix is gati
   assert.equal(out.boardAtIST, '10:40');
   assert.equal(out.picked, 1);
   assert.equal(out.rejected, 2);
-  assert.equal(out.checks.length, 10, 'the ten selector checks are listed by name');
+  assert.equal(out.checks.length, 9, 'the nine selector checks are listed by name');
   const by = new Map(out.names.map((n) => [n.symbol, n]));
   assert.equal(by.get('KOTAKBANK')?.verdict, 'PICKED');
   assert.equal(by.get('KOTAKBANK')?.why, null);
-  assert.deepEqual(by.get('OFSS')?.failedChecks, ['move started'], 'a fading move is REJECTED by check ⑨');
+  assert.deepEqual(by.get('OFSS')?.failedChecks, ['move started'], 'a fading move is REJECTED by check ⑧');
   assert.match(by.get('OFSS')?.why ?? '', /^needs the move to stop reversing/);
-  assert.deepEqual(by.get('M&M')?.failedChecks, ['Supertrend with it']);
+  assert.deepEqual(by.get('M&M')?.failedChecks, ['not chasing']);
   assert.deepEqual(by.get('M&M')?.notEvaluable, ['options pool'], 'missing evidence is reported apart from a failure');
 });
 

@@ -21,7 +21,7 @@
  * available at 10:30 — never one improved by the rest of the day.
  *
  * MISSING EVIDENCE STAYS NULL. Never zero, never false. The selector rejects a
- * missing breakout or premium pool; Supertrend is display-only and ignored.
+ * missing breakout or premium pool.
  * A fabricated 0 would read as "thin" instead of "unknown" and hide the real
  * data-quality failure.
  */
@@ -29,16 +29,11 @@
 import { prisma } from '@/lib/db';
 import { getFyersCandles, type StoredFyersBar } from '@/lib/fyers/candle-store';
 import { deriveSessionContext } from '@/lib/signals/session-context';
-import { supertrend } from '@/lib/signals/indicators';
 import type { TfBeacon } from '@/lib/tf-live/parse';
 import type { TfSymbolContext } from '@/lib/tf-live/selector';
 import { listMembership, type VisibleNseLists } from '@/lib/nse/live-lists';
 import { dayBaseline, measureStretch, type DailyBar, type DayBaseline, type Stretch } from '@/lib/tf-live/stretch';
 import { trendShape } from '@/lib/tf-live/trend-shape';
-
-/** Minimum bars before the entry bucket for Supertrend(10,3) to mean anything. */
-/** Supertrend(10,3) needs this many completed 5-min bars; fewer = null (check ⑧ passes). */
-export const MIN_BARS_FOR_TREND = 10;
 
 /** IST minute-of-day for a 5-min bucket timestamp (seconds). */
 function bucketMinuteIST(bucketTs: number): number {
@@ -195,7 +190,6 @@ export async function buildRecordedTfContext(
 
   for (const { symbol, side } of entries) {
     const empty: TfSymbolContext = {
-      supertrendAligned: null,
       dayMovePct: null,
       breakout: null,
       breakout15: null,
@@ -227,12 +221,9 @@ export async function buildRecordedTfContext(
     }
 
     const sc = deriveSessionContext(prior);
-    const st = prior.length >= MIN_BARS_FOR_TREND ? supertrend(prior) : null;
 
     out.set(symbol, {
-      // Check ⑧ (veto) reads this; null until MIN_BARS_FOR_TREND completed bars exist.
-      supertrendAligned: st == null ? null : side === 'CE' ? st.direction === 'up' : st.direction === 'down',
-      // Check ⑨ reads this with sinceEntryPct — same measurement as the live engine.
+      // Check ⑧ reads this with sinceEntryPct — same measurement as the live engine.
       dayMovePct: dayMoveFromBars(usable, price, side),
       // The GATE is the 30-min range (operator, 2026-10-09); 15-min is a recorded shadow.
       breakout: orbBreak(side, price, sc.openRangeComplete, sc.openRangeHigh, sc.openRangeLow),

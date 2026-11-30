@@ -38,8 +38,7 @@ import { getTfEligibleSectors } from '@/lib/trade-suggest/candidates';
 import { DEFAULT_TF_SELECTOR_CONFIG, selectTfCandidates, type TfSelectorConfig, type TfSymbolContext } from '@/lib/tf-live/selector';
 import { firstNeed, gateStrip, GATE_LABEL, GATE_ORDER } from '@/lib/tf-live/board-view';
 import { getTfBeaconsAt } from '@/lib/tf-live/beacon';
-import { dayMoveFromBars, loadDayBaselines, MIN_BARS_FOR_TREND, orbBreak, sinceEntryFromBars } from '@/lib/tf-live/context';
-import { supertrend } from '@/lib/signals/indicators';
+import { dayMoveFromBars, loadDayBaselines, orbBreak, sinceEntryFromBars } from '@/lib/tf-live/context';
 import { measureStretch } from '@/lib/tf-live/stretch';
 import { OI_DISPLAY } from '@/lib/nse/live-lists';
 import type { TfBeacon } from '@/lib/tf-live/parse';
@@ -48,8 +47,9 @@ import { trailedSpotStop } from '@/lib/auto-trade/risk/trailing-stop';
 import { deriveSessionContext } from '@/lib/signals/session-context';
 import { MIN_RISK_PCT, TF_RACE_MAX_RANK, TRAIL_R } from '@/lib/trade-suggest/config';
 import { DEFAULT_SETTINGS } from '@/lib/auto-trade/config';
+import { getAutoTradeSettings } from '@/lib/auto-trade/settings';
 import { TF_RACE_ENDPOINTS_SQL } from '../lib/tf-live/endpoints';
-import { OB_DEFAULT_CONFIG, replayOrderBlocks } from '@/lib/order-blocks/engine';
+import { OB_DEFAULT_CONFIG, replayOrderBlocks, type ObConfig } from '@/lib/order-blocks/engine';
 import { loadObBars, OB_SOURCE, summarizeOrderBlocks } from '@/lib/order-blocks/read';
 
 const q = (sql: string, ...p: unknown[]) =>
@@ -67,9 +67,15 @@ const SQUARE_OFF_MIN = 15 * 60 + 12;
 //   REPLAY_TRACE='2026-10-13:HCLTECH,2026-10-12:DABUR'   print every check for these names
 const ENTRY_END = Number(process.env.REPLAY_ENTRY_END ?? 11 * 60);
 const ENTRY_MINUTES: number[] = [];
-for (let m = 9 * 60 + 45; m <= ENTRY_END; m += 15) ENTRY_MINUTES.push(m);
+//   REPLAY_STEP_MIN=5   minutes between replayed scans (default 15; the live poller scans every 5)
+const STEP_MIN = Number(process.env.REPLAY_STEP_MIN ?? 15);
+for (let m = 9 * 60 + 45; m <= ENTRY_END; m += STEP_MIN) ENTRY_MINUTES.push(m);
 const MAX_RANK = Number(process.env.REPLAY_MAX_RANK ?? TF_RACE_MAX_RANK);
-const MAX_TRADES_PER_DAY = Number(process.env.REPLAY_MAX_TRADES ?? DEFAULT_SETTINGS.maxTradesPerDay);
+// Trades per day = the operator's LIVE runtime setting (auto_trade_settings), not the coded default — the replay
+// must cap entries the way the app actually does (2026-12-01: the app runs 3/day, the default is 2).
+// REPLAY_MAX_TRADES still overrides. Set in main() once the settings are read.
+let MAX_TRADES_PER_DAY = DEFAULT_SETTINGS.maxTradesPerDay;
+let MAX_TRADES_SOURCE = 'coded default';
 const SELECTOR_CFG: TfSelectorConfig = {
   ...DEFAULT_TF_SELECTOR_CONFIG,
   ...(process.env.REPLAY_SELECTOR ? (JSON.parse(process.env.REPLAY_SELECTOR) as Partial<TfSelectorConfig>) : {}),
@@ -105,6 +111,43 @@ async function obVeto(
   return { blocked: false, why: '' };
 }
 
+//   REPLAY_OB_DOOR=off|3|2|both   SECOND ENTRY DOOR (operator 2026-12-01, an OR path): a TF top-N name that is
+//     still climbing, moving, has the options pool and is in the OI / active list — but fails the chart-timing
+//     checks (ORB, beacon, not extended, not chasing, move started) — may still enter when an order block ON ITS
+//     SIDE was confirmed in the last OB_DOOR_FRESH_MIN minutes under the 3/3 rule, the 3/2 rule, or either.
+//     Same stop, trail, daily cap and halt as door 1. Zones from bars completed before the entry bar only.
+const OB_DOOR = (process.env.REPLAY_OB_DOOR ?? 'off').trim();
+if (!['off', '3', '2', 'both'].includes(OB_DOOR)) throw new Error(`REPLAY_OB_DOOR must be off, 3, 2 or both (got "${OB_DOOR}")`);
+const OB_DOOR_FRESH_MIN = 15;
+//   REPLAY_OB_BODY_ATR=1.0   breakout-candle strength for door 2 (body ≥ k × ATR14); default = the engine's.
+const OB_DOOR_BODY_ATR = process.env.REPLAY_OB_BODY_ATR ? Number(process.env.REPLAY_OB_BODY_ATR) : OB_DEFAULT_CONFIG.minBodyAtr;
+//   REPLAY_OB_CONFIRM=on|off  door 2 also needs the LAST CLOSED candle to close the trade's way (green for CE).
+const OB_DOOR_CONFIRM = (process.env.REPLAY_OB_CONFIRM ?? 'on').trim() !== 'off';
+const OB_DOOR_RULES: ObConfig[] = (
+  OB_DOOR === '3' ? [{ ...OB_DEFAULT_CONFIG, left: 3, right: 3 }]
+  : OB_DOOR === '2' ? [{ ...OB_DEFAULT_CONFIG, left: 3, right: 2 }]
+  : OB_DOOR === 'both' ? [{ ...OB_DEFAULT_CONFIG, left: 3, right: 3 }, { ...OB_DEFAULT_CONFIG, left: 3, right: 2 }]
+  : []
+).map((c) => ({ ...c, minBodyAtr: OB_DOOR_BODY_ATR }));
+
+/** Door 2: a fresh order block on the trade's side, confirmed within OB_DOOR_FRESH_MIN before the entry bar. */
+async function obDoor(symbol: string, date: string, side: 'CE' | 'PE', entryTs: number): Promise<string | null> {
+  const asOf = entryTs * 1000;
+  const { bars } = await loadObBars(symbol, date, asOf);
+  const dayStart = bars.find((b) => b.date === date)?.startMs ?? Number.POSITIVE_INFINITY;
+  const want = side === 'CE' ? 'bullish' : 'bearish';
+  for (const cfg of OB_DOOR_RULES) {
+    const state = replayOrderBlocks(symbol, OB_SOURCE, bars, cfg);
+    const z = state.blocks.find(
+      (b) => b.side === want && b.confirmedAtMs > dayStart && b.confirmedAtMs <= asOf &&
+        asOf - b.confirmedAtMs <= OB_DOOR_FRESH_MIN * 60_000 &&
+        (b.state === 'confirmed_active' || b.state === 'retested')
+    );
+    if (z) return `${cfg.left}/${cfg.right} ${want} ${z.zoneLow}-${z.zoneHigh} @${hhmm(istMin(z.confirmedAtMs))}`;
+  }
+  return null;
+}
+
 const istMin = (ms: number): number => {
   const p = new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -119,6 +162,8 @@ interface Bar { bucketTs: number; open: number; high: number; low: number; close
 interface Trade {
   date: string; symbol: string; side: 'CE' | 'PE'; entryMin: number;
   entry: number; stop: number; r: number; exit: string; tfR: number; deltaR: number; premCr: number;
+  /** 1 = the TF selector (all checks); 2 = the order-block door (REPLAY_OB_DOOR). */
+  door: 1 | 2; why?: string;
 }
 
 /** Walk the path: stop (with trail) or square-off. Stop wins a same-candle tie. */
@@ -149,6 +194,13 @@ function walk(side: 'CE' | 'PE', entry: number, initialStop: number, bars: Bar[]
 }
 
 async function main(): Promise<void> {
+  if (process.env.REPLAY_MAX_TRADES) {
+    MAX_TRADES_PER_DAY = Number(process.env.REPLAY_MAX_TRADES);
+    MAX_TRADES_SOURCE = 'REPLAY_MAX_TRADES';
+  } else {
+    MAX_TRADES_PER_DAY = (await getAutoTradeSettings()).maxTradesPerDay;
+    MAX_TRADES_SOURCE = 'live app setting';
+  }
   const dates = (await q(
     `SELECT DISTINCT date(datetime(capturedAt,'+5 hours','+30 minutes')) d
      FROM tf_live_captures WHERE endpoint IN (${TF_RACE_ENDPOINTS_SQL}) AND status='success' ORDER BY d`
@@ -159,11 +211,12 @@ async function main(): Promise<void> {
   console.log('\n' + '═'.repeat(92));
   console.log('  TF RUNNING RACE SELECTOR — REPLAY');
   console.log(`  ${dates.length} session(s) with TF captures: ${dates.join(', ')}`);
-  console.log(`  1R = ₹${RISK_RUPEES.toLocaleString('en-IN')} · stop ${MIN_RISK_PCT}% · trail ${TRAIL_R}R · max ${MAX_TRADES_PER_DAY} trades/day · OB veto ${OB_VETO}`);
+  console.log(`  1R = ₹${RISK_RUPEES.toLocaleString('en-IN')} · stop ${MIN_RISK_PCT}% · trail ${TRAIL_R}R · max ${MAX_TRADES_PER_DAY} trades/day (${MAX_TRADES_SOURCE}) · OB veto ${OB_VETO} · OB door ${OB_DOOR} (body ≥ ${OB_DOOR_BODY_ATR}×ATR, confirm candle ${OB_DOOR_CONFIRM ? 'on' : 'off'})`);
   console.log('═'.repeat(92));
 
   const trades: Trade[] = [];
   const perDay: { date: string; trades: Trade[]; halted: boolean }[] = [];
+  const door2All: { date: string; symbol: string; side: 'CE' | 'PE'; entryMin: number; entry: number; stop: number; r: number; exit: string; why: string; taken: boolean }[] = [];
   const vetoed: { date: string; symbol: string; side: 'CE' | 'PE'; entryMin: number; r: number; why: string }[] = [];
 
   for (const date of dates) {
@@ -203,6 +256,7 @@ async function main(): Promise<void> {
 
     const dayTrades: Trade[] = [];
     const takenToday = new Set<string>();   // one entry per symbol per day
+    const door2Seen = new Set<string>();    // door 2 signals once per symbol per day
     let dayPnl = 0;
     let halted = false;
 
@@ -238,16 +292,13 @@ async function main(): Promise<void> {
       for (const runner of race.runners) {
         const sb = (bySym.get(runner.symbol) ?? []).filter((b) => b.high > 0);
         const entryTs = sb.find((b) => istMin(b.bucketTs * 1000) >= em)?.bucketTs;
-        if (entryTs == null) { context.set(runner.symbol, { supertrendAligned: null, dayMovePct: null, breakout: null, breakout15: null, tfBeacon: beacons.get(runner.symbol)?.dir ?? null, premValueCr: null, sinceEntryPct: null, stretch: null, nseLists: nseListsAt(runner.symbol) }); continue; }
+        if (entryTs == null) { context.set(runner.symbol, { dayMovePct: null, breakout: null, breakout15: null, tfBeacon: beacons.get(runner.symbol)?.dir ?? null, premValueCr: null, sinceEntryPct: null, stretch: null, nseLists: nseListsAt(runner.symbol) }); continue; }
         const prior = sb.filter((b) => b.bucketTs < entryTs);
         const entry = sb.find((b) => b.bucketTs === entryTs)!.open;
         const side: 'CE' | 'PE' = (runner.pctChange ?? 0) > 0 ? 'CE' : 'PE';
         const sc = deriveSessionContext(prior);
         const prem = [...(oiBy.get(runner.symbol) ?? [])].reverse().find((r) => r.bucketTs <= entryTs)?.premValueCr ?? null;
-        // Check ⑧ — Supertrend on bars strictly BEFORE the decision bar (no lookahead), as live.
-        const st = prior.length >= MIN_BARS_FOR_TREND ? supertrend(prior) : null;
         context.set(runner.symbol, {
-          supertrendAligned: st == null ? null : side === 'CE' ? st.direction === 'up' : st.direction === 'down',
           dayMovePct: dayMoveFromBars(sb, entry, side),
           breakout: orbBreak(side, entry, sc.openRangeComplete, sc.openRangeHigh, sc.openRangeLow),
           breakout15: orbBreak(side, entry, sc.openRange15Complete, sc.openRange15High, sc.openRange15Low),
@@ -293,12 +344,56 @@ async function main(): Promise<void> {
         takenToday.add(c.symbol);
         const t: Trade = {
           date, symbol: c.symbol, side: c.side, entryMin: em, entry, stop: plan.slSpot,
-          r: res.r, exit: res.exit, tfR: c.tfRFactor, deltaR: c.deltaR, premCr: c.premValueCr,
+          r: res.r, exit: res.exit, tfR: c.tfRFactor, deltaR: c.deltaR, premCr: c.premValueCr, door: 1,
         };
         dayTrades.push(t); trades.push(t);
         dayPnl += res.r * RISK_RUPEES;
         // Daily loss halt — one full stop ends the day.
         if (dayPnl <= -DEFAULT_SETTINGS.dailyLossHaltRupees) halted = true;
+      }
+
+      // ── Door 2 (order block), only after door 1 had its turn at this minute ──
+      if (OB_DOOR !== 'off') {
+        for (const runner of race.runners) {
+          if (takenToday.has(runner.symbol) || runner.deltaR == null || runner.pctChange == null) continue;
+          if (door2Seen.has(runner.symbol)) continue;
+          const ctx = context.get(runner.symbol);
+          const g = gateStrip(runner.deltaR, runner.pctChange, ctx, SELECTOR_CFG);
+          // The TF participation checks still apply; only the chart-timing checks are replaced by the zone.
+          if (!(g.climbing && g.moving && g.pool && g.inNseList)) continue;
+          const side: 'CE' | 'PE' = runner.pctChange > 0 ? 'CE' : 'PE';
+          const sb = (bySym.get(runner.symbol) ?? []).filter((b) => b.high > 0);
+          const entryTs = sb.find((b) => istMin(b.bucketTs * 1000) >= em)?.bucketTs;
+          if (entryTs == null) continue;
+          const prior = sb.filter((b) => b.bucketTs < entryTs);
+          if (prior.length < 10) continue;
+          const why = await obDoor(runner.symbol, date, side, entryTs);
+          if (why == null) continue;
+          if (OB_DOOR_CONFIRM) {
+            const last = prior.at(-1)!;
+            if (side === 'CE' ? !(last.close > last.open) : !(last.close < last.open)) continue;
+          }
+          const entry = sb.find((b) => b.bucketTs === entryTs)!.open;
+          if (!(entry > 0)) continue;
+          const plan = buildSpotPlan(side, entry, sb, deriveSessionContext(prior), entryTs, { atrMult: 0, minRiskPct: MIN_RISK });
+          if (plan.slSpot == null) continue;
+          const res = walk(side, entry, plan.slSpot, sb, entryTs);
+          if (res == null) continue;
+          door2Seen.add(runner.symbol);
+          // Every door-2 signal is recorded with what it WOULD have made, taken or not, so the door is judged
+          // on its own signals — not only on the ones the 2-trades-a-day cap happened to leave room for.
+          const capped = halted || dayTrades.length >= MAX_TRADES_PER_DAY;
+          door2All.push({ date, symbol: runner.symbol, side, entryMin: em, entry, stop: plan.slSpot, r: res.r, exit: res.exit, why, taken: !capped });
+          if (capped) continue;
+          takenToday.add(runner.symbol);
+          const t: Trade = {
+            date, symbol: runner.symbol, side, entryMin: em, entry, stop: plan.slSpot, r: res.r, exit: res.exit,
+            tfR: runner.rFactorNow, deltaR: runner.deltaR, premCr: ctx?.premValueCr ?? 0, door: 2, why,
+          };
+          dayTrades.push(t); trades.push(t);
+          dayPnl += res.r * RISK_RUPEES;
+          if (dayPnl <= -DEFAULT_SETTINGS.dailyLossHaltRupees) halted = true;
+        }
       }
     }
     perDay.push({ date, trades: dayTrades, halted });
@@ -313,9 +408,26 @@ async function main(): Promise<void> {
     for (const t of d.trades) {
       console.log(
         `   ${hhmm(t.entryMin)}  ${t.symbol.padEnd(13)} ${t.side}  ${t.tfR.toFixed(2).padStart(5)} ${t.deltaR.toFixed(2).padStart(6)} ${String(Math.round(t.premCr)).padStart(8)} ` +
-        `${t.entry.toFixed(2).padStart(9)} ${t.stop.toFixed(2).padStart(9)}  ${t.exit.padEnd(10)} ${(t.r >= 0 ? '+' : '') + t.r.toFixed(2)}  ${inr(t.r * RISK_RUPEES)}`
+        `${t.entry.toFixed(2).padStart(9)} ${t.stop.toFixed(2).padStart(9)}  ${t.exit.padEnd(10)} ${(t.r >= 0 ? '+' : '') + t.r.toFixed(2)}  ${inr(t.r * RISK_RUPEES)}` +
+        (t.door === 2 ? `   [door 2: ${t.why}]` : '')
       );
     }
+  }
+
+  if (OB_DOOR !== 'off') {
+    const d2 = trades.filter((t) => t.door === 2);
+    const d1 = trades.filter((t) => t.door === 1);
+    const avg = (ts: Trade[]) => (ts.length ? ts.reduce((x, t) => x + t.r, 0) / ts.length : 0);
+    console.log(`
+  DOOR 2 (order block, rule ${OB_DOOR}): ${d2.length} trade(s), ${d2.filter((t) => t.r > 0).length} won, avg ${avg(d2) >= 0 ? '+' : ''}${avg(d2).toFixed(3)}R, total ${inr(d2.reduce((x, t) => x + t.r * RISK_RUPEES, 0))}`);
+    const allR = door2All.map((x) => x.r);
+    const mean = allR.length ? allR.reduce((a, v) => a + v, 0) / allR.length : 0;
+    const se = allR.length > 1 ? Math.sqrt(allR.reduce((a, v) => a + (v - mean) ** 2, 0) / (allR.length - 1) / allR.length) : 0;
+    console.log(`  DOOR 2 every signal (taken or blocked by the daily cap): ${allR.length}, ${allR.filter((v) => v > 0).length} won, avg ${mean >= 0 ? '+' : ''}${mean.toFixed(3)}R ±${se.toFixed(3)}`);
+    for (const x of door2All) {
+      console.log(`     ${x.date} ${hhmm(x.entryMin)} ${x.symbol.padEnd(12)} ${x.side} entry ${x.entry.toFixed(2)} stop ${x.stop.toFixed(2)} ${x.exit.padEnd(10)} ${(x.r >= 0 ? '+' : '') + x.r.toFixed(2)}R ${x.taken ? 'TAKEN' : 'cap full'}  [${x.why}]`);
+    }
+    console.log(`  DOOR 1 (TF selector): ${d1.length} trade(s), avg ${avg(d1) >= 0 ? '+' : ''}${avg(d1).toFixed(3)}R, total ${inr(d1.reduce((x, t) => x + t.r * RISK_RUPEES, 0))}`);
   }
 
   // ── Scorecard ─────────────────────────────────────────────────────────────

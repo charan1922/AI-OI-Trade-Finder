@@ -255,8 +255,6 @@ function trimForPrompt(r: SuggestResponse): unknown {
       side: s.option?.optionType ?? (s.direction === 'bullish' ? 'CE' : 'PE'),
       strike: s.option?.strike ?? null,
       score: s.score,
-      rFactor: s.rFactor,
-      confidence: s.rFactorConfidence,
       oiLevel: s.oiLevel,
       oiUrgency: s.oiUrgency,
       orBreakout: s.orBreakout,
