@@ -222,8 +222,9 @@ export function OrderBlockChartView({
           5-min close through a confirmed swing level. They are inferred price areas, <b>not institutional orders</b> and not a
           trade signal; each appears only after its ▲/▼ OB candle closed. Faded dashed = invalidated or expired. Lighter
           dashed boxes tagged <b>3/2</b> are zones only the order-block entry&apos;s second swing rule finds (a top/bottom
-          confirmed by 2 candles after it instead of 3). The dashed <b>BOS</b> line is the break of structure: the swing
-          level the breakout candle closed through.
+          confirmed by 2 candles after it instead of 3). The dashed <b>BOS</b> line is a break of structure: a 5-min candle
+          closed through the latest swing level, in the same direction as the break before it. <b>CHoCH</b> (change of
+          character) is the first break the other way — the trend may be turning.
           {entry != null || stop != null || target != null ? <> Blue/red/green lines are this pick&apos;s Entry / SL / Target.</> : null} Click
           a box for its rule checks.
         </div>

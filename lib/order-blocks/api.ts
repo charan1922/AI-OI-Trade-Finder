@@ -20,10 +20,13 @@ export interface OrderBlocksQuery {
   direction?: ObDirection;
 }
 
-/** The break of structure behind one zone: the swing level price closed through, drawn from the swing
- *  candle to the breakout candle (both bar START times; the swing may sit before today's first bar). */
+/** One break of structure: the swing level price closed through, drawn from the swing candle to the
+ *  breakout candle (both bar START times; a swing before today's first bar is clamped to it). `kind` is
+ *  BOS (same direction as the previous break) or CHoCH (first break the other way) — structure.ts. */
 export interface ObBosLine {
-  blockId: string;
+  /** The order block this break created, or null for a break without one. */
+  blockId: string | null;
+  kind: 'BOS' | 'CHoCH';
   side: ObSide;
   /** Which swing rule found it — the engine default ('3/3') or door 2's extra rule ('3/2'). */
   rule: '3/3' | '3/2';
@@ -63,7 +66,8 @@ export interface OrderBlocksData {
   /** Extra zones that ONLY door 2's 3/2 swing rule finds (OB_DOOR_RULES) — drawn lighter, so every door-2
    *  entry has its zone on the chart. Never in `summary`. Absent from older responses. */
   variantBlocks?: OrderBlock[];
-  /** One BOS line per zone in `blocks` and `variantBlocks`. Absent from older responses. */
+  /** Every break of structure today (BOS or CHoCH, default 3/3 structure) plus one BOS line per `variantBlocks`
+   *  zone. Absent from older responses. */
   bos?: ObBosLine[];
   /** Present only when `direction` was requested and the session has bars. */
   summary: OrderBlocksSummary | null;
