@@ -20,6 +20,18 @@ export interface OrderBlocksQuery {
   direction?: ObDirection;
 }
 
+/** The break of structure behind one zone: the swing level price closed through, drawn from the swing
+ *  candle to the breakout candle (both bar START times; the swing may sit before today's first bar). */
+export interface ObBosLine {
+  blockId: string;
+  side: ObSide;
+  /** Which swing rule found it — the engine default ('3/3') or door 2's extra rule ('3/2'). */
+  rule: '3/3' | '3/2';
+  price: number;
+  fromMs: number;
+  toMs: number;
+}
+
 /** Nearest-zone read measured from the LAST COMPLETED 5-min close (`price`, at `priceAtMs`). */
 export interface OrderBlocksSummary extends OrderBlockRead {
   price: number;
@@ -46,8 +58,13 @@ export interface OrderBlocksData {
   atrReady: boolean;
   /** The session's completed 5-min bars (warm-up excluded). */
   bars: ObBar[];
-  /** Zones confirmed during this session. */
+  /** Zones confirmed during this session (the engine default rule, 3/3). */
   blocks: OrderBlock[];
+  /** Extra zones that ONLY door 2's 3/2 swing rule finds (OB_DOOR_RULES) — drawn lighter, so every door-2
+   *  entry has its zone on the chart. Never in `summary`. Absent from older responses. */
+  variantBlocks?: OrderBlock[];
+  /** One BOS line per zone in `blocks` and `variantBlocks`. Absent from older responses. */
+  bos?: ObBosLine[];
   /** Present only when `direction` was requested and the session has bars. */
   summary: OrderBlocksSummary | null;
 }

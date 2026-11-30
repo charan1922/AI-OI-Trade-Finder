@@ -3,6 +3,9 @@ import { isMarketHours, todayIST } from '@/lib/market-data';
 import { OB_ALGORITHM_VERSION, OB_DEFAULT_CONFIG, replayOrderBlocks } from '@/lib/order-blocks/engine';
 import type { OrderBlocksData, OrderBlocksSummary } from '@/lib/order-blocks/api';
 import { loadObBars, OB_SOURCE, summarizeOrderBlocks } from '@/lib/order-blocks/read';
+import type { ObBosLine } from '@/lib/order-blocks/api';
+import { OB_DOOR_RULES } from '@/lib/order-blocks/ob-door';
+import type { ObBar, OrderBlock } from '@/lib/order-blocks/engine';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +52,28 @@ export async function GET(req: Request) {
     // Today's zones only; yesterday's expired at its session end (session policy).
     const blocks = state.blocks.filter((b) => b.confirmedAtMs > dayStartMs);
     const atrReady = (state.atr.at(-1) ?? null) !== null;
+    // Door 2 also reads the 3/2 swing rule (lib/order-blocks/ob-door.ts). Its zones that the default rule did
+    // not find (same side + same source candle = the same zone) are returned separately and drawn lighter.
+    const variantRule = OB_DOOR_RULES.find((r) => r.label === '3/2');
+    const variantBlocks = variantRule
+      ? replayOrderBlocks(symbol, OB_SOURCE, bars, variantRule.config).blocks.filter(
+          (v) =>
+            v.confirmedAtMs > dayStartMs &&
+            !blocks.some((b) => b.side === v.side && b.originStartMs === v.originStartMs)
+        )
+      : [];
+    // BOS line per zone: swing candle → breakout candle, at the broken level. Indices point into `bars`
+    // (warm-up included), so the swing may be yesterday's — clamp its start to today's first bar.
+    const bosOf = (b: OrderBlock, rule: ObBosLine['rule']): ObBosLine | null => {
+      const pivot: ObBar | undefined = bars[b.brokenPivotBarIndex];
+      const brk: ObBar | undefined = bars[b.confirmedBarIndex];
+      if (!pivot || !brk) return null;
+      return { blockId: b.id, side: b.side, rule, price: b.brokenPivotPrice, fromMs: Math.max(pivot.startMs, dayStartMs), toMs: brk.startMs };
+    };
+    const bos = [
+      ...blocks.map((b) => bosOf(b, '3/3')),
+      ...variantBlocks.map((b) => bosOf(b, '3/2')),
+    ].filter((x): x is ObBosLine => x !== null);
     const lastBar = dayBars.at(-1) ?? null;
     const summary: OrderBlocksSummary | null =
       dirRaw && lastBar
@@ -75,6 +100,8 @@ export async function GET(req: Request) {
       atrReady,
       bars: dayBars.map((b) => ({ startMs: b.startMs, endMs: b.endMs, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume })),
       blocks,
+      variantBlocks,
+      bos,
       summary,
     };
     return NextResponse.json({ success: true, data });

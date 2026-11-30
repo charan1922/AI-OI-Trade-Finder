@@ -79,7 +79,11 @@ export function OrderBlockChartView({
   const containerRef = useRef<HTMLDivElement>(null);
   // Held by id, so a refreshed `data` always shows the zone's CURRENT state (or nothing if it is gone).
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = selectedId ? (data.blocks.find((b) => b.id === selectedId) ?? null) : null;
+  // Zones from both swing rules: the default (3/3) and door 2's extra 3/2 ones (older responses have none).
+  const variantBlocks = data.variantBlocks ?? [];
+  const allBlocks = [...data.blocks, ...variantBlocks];
+  const selected = selectedId ? (allBlocks.find((b) => b.id === selectedId) ?? null) : null;
+  const selectedIsVariant = selected != null && variantBlocks.some((b) => b.id === selected.id);
 
   useEffect(() => {
     if (!containerRef.current || data.bars.length === 0) return;
@@ -116,11 +120,15 @@ export function OrderBlockChartView({
     series.setData(
       data.bars.map((b) => ({ time: toChartTimeSec(b.startMs) as Time, open: b.open, high: b.high, low: b.low, close: b.close }))
     );
-    series.attachPrimitive(new OrderBlockZonesPrimitive(data.blocks, data.bars));
+    const variants = data.variantBlocks ?? [];
+    series.attachPrimitive(new OrderBlockZonesPrimitive(data.blocks, data.bars, variants, data.bos ?? []));
 
     // The confirming (BOS) candle — the moment each zone became knowable.
-    const markers: SeriesMarker<Time>[] = data.blocks
-      .map((ob) => {
+    const markers: SeriesMarker<Time>[] = [
+      ...data.blocks.map((ob) => ({ ob, variant: false })),
+      ...variants.map((ob) => ({ ob, variant: true })),
+    ]
+      .map(({ ob, variant }) => {
         const bos = data.bars.find((b) => b.endMs === ob.confirmedAtMs);
         if (!bos) return null;
         const bull = ob.side === 'bullish';
@@ -129,7 +137,7 @@ export function OrderBlockChartView({
           position: bull ? 'belowBar' : 'aboveBar',
           shape: bull ? 'arrowUp' : 'arrowDown',
           color: bull ? '#10b981' : '#ef4444',
-          text: 'OB',
+          text: variant ? 'OB 3/2' : 'OB',
         } as SeriesMarker<Time>;
       })
       .filter((m): m is SeriesMarker<Time> => m !== null)
@@ -153,7 +161,7 @@ export function OrderBlockChartView({
       const price = series.coordinateToPrice(param.point.y);
       if (price === null) return;
       const tMs = fromChartTimeSec(Number(param.time));
-      const hit = data.blocks
+      const hit = [...data.blocks, ...variants]
         .filter((ob) => {
           const end = ob.invalidatedAtMs ?? ob.expiredAtMs ?? Number.POSITIVE_INFINITY;
           return tMs >= ob.originStartMs && tMs < end && price >= ob.zoneLow && price <= ob.zoneHigh;
@@ -192,7 +200,8 @@ export function OrderBlockChartView({
             : `last completed bar ${fmtIstTime(data.bars[data.bars.length - 1].endMs)} IST`}
         </span>
         <span>
-          {data.blocks.length} order block{data.blocks.length === 1 ? '' : 's'} · {data.algorithmVersion}
+          {data.blocks.length} order block{data.blocks.length === 1 ? '' : 's'}
+          {variantBlocks.length > 0 ? ` (+${variantBlocks.length} by the 3/2 rule)` : ''} · {data.algorithmVersion}
         </span>
         {!data.atrReady && <span className="text-amber-600 dark:text-amber-400">not enough history for ATR yet — no blocks possible</span>}
       </div>
@@ -211,7 +220,10 @@ export function OrderBlockChartView({
         <div className="mt-1 text-[9.5px] leading-snug text-muted-foreground">
           Green/red boxes are <b>order-block zones from our documented rule set</b> — the last opposite candle before a strong
           5-min close through a confirmed swing level. They are inferred price areas, <b>not institutional orders</b> and not a
-          trade signal; each appears only after its ▲/▼ OB candle closed. Faded dashed = invalidated or expired.
+          trade signal; each appears only after its ▲/▼ OB candle closed. Faded dashed = invalidated or expired. Lighter
+          dashed boxes tagged <b>3/2</b> are zones only the order-block entry&apos;s second swing rule finds (a top/bottom
+          confirmed by 2 candles after it instead of 3). The dashed <b>BOS</b> line is the break of structure: the swing
+          level the breakout candle closed through.
           {entry != null || stop != null || target != null ? <> Blue/red/green lines are this pick&apos;s Entry / SL / Target.</> : null} Click
           a box for its rule checks.
         </div>
@@ -220,6 +232,7 @@ export function OrderBlockChartView({
         <div className="mt-1.5 rounded border border-border/60 bg-muted/30 p-2 text-[10.5px] leading-relaxed">
           <div className="font-semibold text-foreground">
             {selected.side === 'bullish' ? 'Bullish' : 'Bearish'} order block {rupee(selected.zoneLow)} – {rupee(selected.zoneHigh)}
+            {selectedIsVariant ? ' · 3/2 swing rule (2 candles after the top/bottom)' : ' · 3/3 swing rule'}
           </div>
           <div>
             Source candle {fmtIstTime(selected.originStartMs)}–{fmtIstTime(selected.originEndMs)} IST (the last{' '}
