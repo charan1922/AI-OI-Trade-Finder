@@ -15,6 +15,7 @@
  */
 import { ChevronDown, ChevronRight, ExternalLink, Loader2, Target } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { OrderBlockChart, OrderBlockPeek, useCanHover } from '@/components/order-blocks';
 import {
   describeSector,
   GATE_LABEL,
@@ -60,9 +61,9 @@ interface TfBoardRow {
   rPath: { minute: number; r: number }[];
   beacon: { dir: 'BULL' | 'BEAR'; time: string } | null;
   sector: { name: string; value: number } | null;
-  /** Advisory only (the 9th dot): how this stock's sector moves relative to the trade's direction. */
+  /** Advisory only (the dashed "S" dot): how this stock's sector moves relative to the trade's direction. */
   sectorStrength: SectorStrength | null;
-  /** Advisory only (the 10th dot): TradeFinder-style "trend day" chart shape. */
+  /** Advisory only (the dashed "T" dot): TradeFinder-style "trend day" chart shape. */
   trendShape: TrendShape | null;
 }
 
@@ -121,6 +122,19 @@ function istNow(): { minute: number; weekday: boolean } {
   return { minute: Number(get('hour')) * 60 + Number(get('minute')), weekday: day !== 'Sat' && day !== 'Sun' };
 }
 
+/** Today's date in IST (YYYY-MM-DD) — the board's date when the race response doesn't carry one. */
+const todayIst = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+
+/** Order-block chart settings for a board row: trade direction from the side; today's board refreshes
+ *  each minute while open (candles land every 5 min), a past board is a fixed session. */
+const OB_HEIGHT = 220;
+const OB_LIVE_REFRESH_MS = 60_000;
+const obProps = (side: 'CE' | 'PE', date: string) => ({
+  direction: side === 'CE' ? ('bullish' as const) : ('bearish' as const),
+  refreshMs: date === todayIst() ? OB_LIVE_REFRESH_MS : undefined,
+  height: OB_HEIGHT,
+});
+
 /** 09:15–15:30 on a weekday: poll every 30 s; otherwise every 5 min. */
 const inSession = () => {
   const { minute, weekday } = istNow();
@@ -159,7 +173,7 @@ function GateTipContent({ index, status }: { index: number; status?: string }) {
   );
 }
 
-/** What the 9th (advisory) dot means, in plain English. */
+/** What the advisory "S" (sector strength) dot means, in plain English. */
 const SECTOR_HELP = `Sector strength — NOT a check; a stock climbs and is taken without it. Is this stock's sector one of the top ${SECTOR_TOP_N} movers in the trade's direction (up for a Call, down for a Put)? Uses TradeFinder's own sector reading, for direction and rank only. Green = the sector is strong and with the trade; hollow = not (weaker, flat, or against); grey = no sector reading.`;
 
 /** The advisory dot: dashed so it never reads as one of the ten checks. */
@@ -177,11 +191,11 @@ function SectorDot({ sector, side }: { sector: SectorStrength | null; side: 'CE'
         <span
           className={`ml-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full border border-dashed text-[7px] leading-none font-semibold tabular-nums ${cls}`}
         >
-          9
+          S
         </span>
       </TooltipTrigger>
       <TooltipContent side="top" className="block max-w-[240px] px-2 py-1 text-[10px] leading-snug">
-        <b>9. sector strength — advisory</b>
+        <b>S · sector strength — advisory</b>
         <span className="mt-0.5 block font-normal">{describeSector(sector, side)}</span>
         <span className="mt-0.5 block font-normal opacity-90">{SECTOR_HELP}</span>
       </TooltipContent>
@@ -189,10 +203,10 @@ function SectorDot({ sector, side }: { sector: SectorStrength | null; side: 'CE'
   );
 }
 
-/** What the 10th (advisory) dot means, in plain English. */
+/** What the advisory "T" (trend day) dot means, in plain English. */
 const TREND_HELP = `Trend day — NOT a check; nothing is taken or refused because of it. The chart shape TradeFinder's own trades had: the stock is at least ${TREND_RULE.minMovePct}% from yesterday's close the trade's way, has broken its 09:15–09:45 range, has stayed on the trade's side of VWAP at least ${TREND_RULE.minVwapShare * 100}% of the time since 10:00, and hasn't pulled back more than ${TREND_RULE.maxPullbackPct}%. Green = clean trend; hollow = not (yet); grey = too early to tell. Measured over 20 sessions it beat the average stock by about 0.1R a trade — evidence, not proof.`;
 
-/** The 10th dot: dashed like the 9th so it never reads as a check. */
+/** The "T" dot: dashed like "S" so it never reads as a check. */
 function TrendDayDot({ shape }: { shape: TrendShape | null }) {
   const g = trendDot(shape);
   const cls =
@@ -205,13 +219,13 @@ function TrendDayDot({ shape }: { shape: TrendShape | null }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <span
-          className={`ml-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full border border-dashed text-[6px] leading-none font-semibold tabular-nums ${cls}`}
+          className={`ml-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full border border-dashed text-[7px] leading-none font-semibold tabular-nums ${cls}`}
         >
-          10
+          T
         </span>
       </TooltipTrigger>
       <TooltipContent side="top" className="block max-w-[240px] px-2 py-1 text-[10px] leading-snug">
-        <b>10. trend day — advisory</b>
+        <b>T · trend day — advisory</b>
         <span className="mt-0.5 block font-normal">{describeTrend(shape)}</span>
         <span className="mt-0.5 block font-normal opacity-90">{TREND_HELP}</span>
       </TooltipContent>
@@ -219,7 +233,7 @@ function TrendDayDot({ shape }: { shape: TrendShape | null }) {
   );
 }
 
-/** Eight numbered dots in the selector's order (+ the dashed advisory 9th and 10th). Green = passed, hollow = failed, grey = no data — never green without evidence. */
+/** Ten numbered dots in the selector's order (+ the dashed advisory "S" and "T", lettered so they never read as checks 9 and 10). Green = passed, hollow = failed, grey = no data — never green without evidence. */
 function GateDots({
   gates,
   sector,
@@ -285,13 +299,13 @@ function GateLegend() {
           <TooltipTrigger asChild>
             <button type="button" className="inline-flex cursor-help items-center gap-0.5 hover:text-foreground">
               <span className="inline-flex h-2.5 w-2.5 items-center justify-center rounded-full border border-dashed border-zinc-400 text-[6px] leading-none font-semibold tabular-nums">
-                9
+                S
               </span>
               sector strength <i className="not-italic opacity-70">(advisory)</i>
             </button>
           </TooltipTrigger>
           <TooltipContent side="top" className="block max-w-[240px] px-2 py-1 text-[10px] leading-snug">
-            <b>9. sector strength — advisory</b>
+            <b>S · sector strength — advisory</b>
             <span className="mt-0.5 block font-normal opacity-90">{SECTOR_HELP}</span>
           </TooltipContent>
         </Tooltip>
@@ -301,13 +315,13 @@ function GateLegend() {
           <TooltipTrigger asChild>
             <button type="button" className="inline-flex cursor-help items-center gap-0.5 hover:text-foreground">
               <span className="inline-flex h-2.5 w-2.5 items-center justify-center rounded-full border border-dashed border-zinc-400 text-[6px] leading-none font-semibold tabular-nums">
-                10
+                T
               </span>
               trend day <i className="not-italic opacity-70">(advisory)</i>
             </button>
           </TooltipTrigger>
           <TooltipContent side="top" className="block max-w-[240px] px-2 py-1 text-[10px] leading-snug">
-            <b>10. trend day — advisory</b>
+            <b>T · trend day — advisory</b>
             <span className="mt-0.5 block font-normal opacity-90">{TREND_HELP}</span>
           </TooltipContent>
         </Tooltip>
@@ -462,18 +476,36 @@ function Details({ r }: { r: TfBoardRow }) {
   );
 }
 
-/** A name that clears every check — the answer to "what now". Big on purpose. */
-function TakeRow({ r }: { r: TfBoardRow }) {
+/** A name that clears every check — the answer to "what now". Big on purpose. Hover the name (PC) or tap the row (phone) for its order-block chart. */
+function TakeRow({ r, date, canHover }: { r: TfBoardRow; date: string; canHover: boolean }) {
+  const [open, setOpen] = useState(false);
   const bull = r.side === 'CE';
+  const tap = !canHover;
   return (
     <div className="rounded-md border border-emerald-500/50 bg-emerald-500/10 px-2 py-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div
+        className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${tap ? 'cursor-pointer' : ''}`}
+        {...(tap
+          ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-expanded': open,
+              onClick: () => setOpen((v) => !v),
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOpen((v) => !v);
+                }
+              },
+            }
+          : {})}
+      >
         <span
           className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold text-white ${bull ? 'bg-emerald-600' : 'bg-red-600'}`}
         >
           {r.side}
         </span>
-        <span className="text-[14px] font-bold text-foreground">{r.symbol}</span>
+        <OrderBlockPeek symbol={r.symbol} date={date} {...obProps(r.side, date)} className="text-[14px] font-bold text-foreground" />
         <span className={`text-[12px] font-semibold tabular-nums ${bull ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}`}>
           {pct(r.pctChange)}
         </span>
@@ -493,12 +525,14 @@ function TakeRow({ r }: { r: TfBoardRow }) {
         <span>{GATE_ORDER.map((k) => GATE_LABEL[k]).join(' · ')}</span>
         {r.climbingSince != null && <span>· climbing since {hhmm(r.climbingSince)}</span>}
       </div>
+      {tap && open && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} className="mt-1" />}
     </div>
   );
 }
 
-/** A name still climbing but short of TAKE — shows exactly which check it needs. Tap for the numbers. */
-function WatchRow({ r, dim = false }: { r: TfBoardRow; dim?: boolean }) {
+/** A name still climbing but short of TAKE — shows exactly which check it needs. Tap for the numbers.
+ *  With `date` set (Watch rows): hover the name (PC) or tap the row (phone) for its order-block chart. */
+function WatchRow({ r, dim = false, date, canHover = false }: { r: TfBoardRow; dim?: boolean; date?: string; canHover?: boolean }) {
   const [open, setOpen] = useState(false);
   const bull = r.side === 'CE';
   const flat = r.deltaR == null || r.deltaR <= FROZEN_DELTA_R;
@@ -511,7 +545,11 @@ function WatchRow({ r, dim = false }: { r: TfBoardRow; dim?: boolean }) {
         className="flex w-full flex-wrap items-center gap-x-1.5 text-left"
       >
         <span className="w-6 shrink-0 text-[10px] font-bold tabular-nums text-foreground">#{r.rankNow}</span>
-        <span className="min-w-14 text-[11px] font-semibold text-foreground">{r.symbol}</span>
+        {date ? (
+          <OrderBlockPeek symbol={r.symbol} date={date} {...obProps(r.side, date)} className="min-w-14 text-[11px] font-semibold text-foreground" />
+        ) : (
+          <span className="min-w-14 text-[11px] font-semibold text-foreground">{r.symbol}</span>
+        )}
         <span className="text-[10px] tabular-nums text-violet-600 dark:text-violet-400">R {r.rFactor.toFixed(2)}</span>
         <span className={`text-[10px] font-semibold tabular-nums ${flat ? 'text-muted-foreground' : 'text-emerald-600 dark:text-emerald-400'}`}>
           {r.deltaR == null ? '—' : flat ? 'flat' : `↑${r.deltaR.toFixed(2)}`}
@@ -534,6 +572,7 @@ function WatchRow({ r, dim = false }: { r: TfBoardRow; dim?: boolean }) {
         </span>
       </button>
       {open && <Details r={r} />}
+      {open && date && !canHover && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} className="mt-1" />}
     </div>
   );
 }
@@ -608,6 +647,7 @@ function WindowBadge({ start, end, stale }: { start: number; end: number; stale:
 
 export function TfRaceCard() {
   const [data, setData] = useState<TfRaceResponse | null>(null);
+  const canHover = useCanHover();
 
   useEffect(() => {
     let stopped = false;
@@ -640,6 +680,7 @@ export function TfRaceCard() {
     .sort((a, b) => passedCount(b.gates) - passedCount(a.gates) || b.rFactor - a.rFactor);
   const stalled = board.filter((r) => !r.tradeable && !climbing(r));
   const old = data?.boardAgeMin != null && data.boardAgeMin > BOARD_MAX_AGE_MIN;
+  const boardDate = data?.date ?? todayIst();
 
   return (
     <TooltipProvider delayDuration={100}>
@@ -719,7 +760,7 @@ export function TfRaceCard() {
                   Take ({take.length})
                 </p>
                 {take.map((r) => (
-                  <TakeRow key={r.symbol} r={r} />
+                  <TakeRow key={r.symbol} r={r} date={boardDate} canHover={canHover} />
                 ))}
               </div>
             ) : (
@@ -734,7 +775,7 @@ export function TfRaceCard() {
                   Watch · still climbing ({watch.length})
                 </p>
                 {watch.map((r) => (
-                  <WatchRow key={r.symbol} r={r} />
+                  <WatchRow key={r.symbol} r={r} date={boardDate} canHover={canHover} />
                 ))}
               </div>
             )}

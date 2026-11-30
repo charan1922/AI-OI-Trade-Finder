@@ -5,7 +5,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { RichText } from '@/components/rich-text';
 import { useRole } from '@/lib/auth/use-role';
 import { ChatComposer, ChatItem } from './_components/chat-thread';
-import { OrderBlockChart } from './_components/order-block-chart';
+import { OrderBlockChart } from '@/components/order-blocks';
 import { RetestWatchlist } from './_components/retest-watchlist';
 import { type ChatMessage, useOperatorChat } from './_hooks/use-operator-chat';
 
@@ -256,7 +256,15 @@ function PickBlock({ p, date, asOf }: { p: StoredPick; date?: string; asOf?: str
             {showChart ? 'Hide chart' : 'Chart · order blocks'}
           </button>
           {showChart && (
-            <OrderBlockChart symbol={p.symbol} date={date} asOf={asOf} entry={p.entrySpot} stop={p.slSpot} target={p.targetSpot} />
+            <OrderBlockChart
+              symbol={p.symbol}
+              date={date}
+              asOf={asOf}
+              entry={p.entrySpot}
+              stop={p.slSpot}
+              target={p.targetSpot}
+              className="mt-2"
+            />
           )}
         </>
       )}
