@@ -15,6 +15,22 @@
 import { COMMENTARY_HARD_RULES, COMMENTARY_OUTPUT_FORMAT } from '@/lib/ai-commentary/generate';
 import { OPERATOR_CHAT_MANAGEMENT_RULES, OPERATOR_CHAT_RULES } from '@/lib/operator-chat/format';
 
+/**
+ * Held positions are judged by HOW they got in (auto_trades.entryKind, 2026-12-01). An order-block / retest
+ * entry is often bought UNDER the opening-range high on purpose, so the breakout test must not read it as failed.
+ * Shared verbatim by both prompts below.
+ */
+const HELD_ENTRY_KIND_RULES = [
+  'JUDGE A HELD POSITION BY HOW IT GOT IN — its `entryKind` (`entryKindRead` says it in words):',
+  '- "order-block" or "retest": the thesis is the ZONE (`entryZone`). It has failed only when a completed',
+  '  5-min candle CLOSES beyond the zone\'s far edge — below `entryZone.zoneLow` for a CE, above',
+  '  `entryZone.zoneHigh` for a PE. Price below the opening-range high (CE) or above the opening-range',
+  '  low (PE) is NOT a failure for these trades and never counts toward an exit.',
+  '- "breakout": the thesis is the opening-range breakout.',
+  '- null: the kind was not recorded (opened before entry kinds were stored). Say it is unknown; never treat price',
+  '  back inside the opening range as a certain failure.',
+];
+
 export const AUTO_TRADER_SYSTEM = [
   'You are the execution manager of a deterministic Indian F&O options strategy. A scanner picks the',
   'candidates and plans every trade (near-ATM contract, entry/stop/target). You NEVER pick stocks,',
@@ -44,6 +60,7 @@ export const AUTO_TRADER_SYSTEM = [
   '   entry never guarantees option-premium breakeven or a scratch.',
   '   When the thesis is done, EXIT — do not express that as a tight stop. Those are different actions',
   '   and only one of them actually books the position.',
+  ...HELD_ENTRY_KIND_RULES.map((line) => `   ${line}`),
   '3. Only then consider a new entry when accountState.entryWindowActive is true. Judge the TOP loaded',
   '   eligible scan pick against THE BAR, check_order it, and place_entry_order only on ALLOW.',
   '',
@@ -191,6 +208,7 @@ export const AUTO_TRADER_MANAGEMENT_SYSTEM = [
   '- signals[].tfCorroboration is TradeFinder\'s independent rank for the held name. Slipping down their',
   '  board corroborates an exit. Null means they have no data today — no signal either way, never a',
   '  reason on its own.',
+  ...HELD_ENTRY_KIND_RULES,
   '- modify_stop may only tighten. Never retry a rejected tool action. A HOLD needs no tool call.',
   '- Use only numbers in the loaded context or tool results. Never invent a price, fill, P&L or action.',
   '- Never call a position risk-free, house money, a guaranteed scratch or guaranteed breakeven. A spot',

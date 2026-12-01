@@ -483,6 +483,16 @@ model AutoTrade {
   entryFirstCandleAdr         Float?
   entryFromPrevClosePct       Float?
   entryFromPrevCloseAdr       Float?
+  // How the trade got in (lib/auto-trade/entry-kind.ts, 2026-12-01): 'breakout' | 'retest' | 'order-block';
+  // NULL = not recorded (rows written before). The zone columns are set for retest / order-block entries only.
+  entryKind                   String?
+  entryZoneSide               String?
+  entryZoneLow                Float?
+  entryZoneHigh               Float?
+  entryZoneRule               String?
+  entryZoneConfirmedAt        String?
+  entryTriggerCandleAt        String?
+  entryZoneStopSpot           Float?
   // Contract-selection audit. These fields make rollover trades measurable as
   // a separate economic bucket from ordinary near-month entries.
   nearestListedExpiry String?

@@ -28,6 +28,9 @@
  * (entryKind 'order-block').
  */
 import { FYERS_BUCKET_SEC } from '@/lib/fyers/bucket';
+import { firstNeed, gateStrip } from '@/lib/tf-live/board-view';
+import type { TfRunnerAt } from '@/lib/tf-live/race';
+import { OB_DOOR_TF_SELECTOR_CONFIG, selectTfCandidates, type TfCandidate, type TfSymbolContext } from '@/lib/tf-live/selector';
 import { TARGET_RR } from '@/lib/trade-suggest/config';
 import { replayOrderBlocks, type ObBar, type ObConfig, type OrderBlock } from './engine';
 import { loadObBars, OB_SOURCE } from './read';
@@ -195,12 +198,179 @@ export async function buildObDoorList(
   const out: ObDoorItem[] = [];
   for (const { symbol, side } of names) {
     try {
-      const { bars } = await loadObBars(symbol, date, nowMs);
-      const item = obDoorForBars(symbol, side, bars, date, ltpBySymbol.get(symbol) ?? null, nowMs, window);
+      const item = await obDoorForName(symbol, side, date, nowMs, ltpBySymbol.get(symbol) ?? null, window);
       if (item) out.push(item);
     } catch (error) {
       console.warn(`[ObDoor] ${symbol}: ${(error as Error).message}`);
     }
+  }
+  return out;
+}
+
+/** Door 2 for one name from the recorded candles — the one read both the scanner and the /live card make. */
+async function obDoorForName(
+  symbol: string,
+  side: 'CE' | 'PE',
+  date: string,
+  nowMs: number,
+  ltp: number | null,
+  window: RetestWindow
+): Promise<ObDoorItem | null> {
+  const { bars } = await loadObBars(symbol, date, nowMs);
+  return obDoorForBars(symbol, side, bars, date, ltp, nowMs, window);
+}
+
+const doorCache = globalThis as unknown as {
+  __obDoorCardCache?: { bucket: string; items: Map<string, ObDoorItem | null> };
+};
+
+/**
+ * Door 2 per name for the /live card (app/api/tf/race/route.ts), the scanner's read (obDoorForName), cached
+ * so a polled card stays cheap. Key = date + 5-min bar + entry window, then per name its side, price and the
+ * caller's data stamp (latest recorded candle / snapshot). Inside one bar the verdict cannot change on its own:
+ * only COMPLETED bars are read and "missed" starts one whole bar after the confirmation candle closes — both on
+ * bar boundaries — so only new data (a new stamp or price) or the next bar recomputes. A failed read is not cached.
+ */
+export async function obDoorItemsForCard(
+  names: readonly { symbol: string; side: 'CE' | 'PE' }[],
+  date: string,
+  nowMs: number,
+  prices: ReadonlyMap<string, { ltp: number | null; stamp: string }>,
+  window: RetestWindow
+): Promise<Map<string, ObDoorItem | null>> {
+  const bucket = `${date}|${Math.floor(nowMs / BAR_MS)}|${window.startMin}-${window.endMin}`;
+  if (doorCache.__obDoorCardCache?.bucket !== bucket) doorCache.__obDoorCardCache = { bucket, items: new Map() };
+  const cache = doorCache.__obDoorCardCache.items;
+  const out = new Map<string, ObDoorItem | null>();
+  for (const { symbol, side } of names) {
+    const price = prices.get(symbol) ?? { ltp: null, stamp: '' };
+    const key = `${symbol}|${side}|${price.stamp}|${price.ltp ?? ''}`;
+    if (cache.has(key)) {
+      out.set(symbol, cache.get(key) ?? null);
+      continue;
+    }
+    try {
+      const item = await obDoorForName(symbol, side, date, nowMs, price.ltp, window);
+      cache.set(key, item);
+      out.set(symbol, item);
+    } catch (error) {
+      console.warn(`[ObDoor] card ${symbol}: ${(error as Error).message}`);
+      out.set(symbol, null);
+    }
+  }
+  return out;
+}
+
+// ── ONE decision, two readers: the scanner (lib/trade-suggest/engine.ts) and the /live TF Climbers card
+// (app/api/tf/race/route.ts). Both call the functions below, so the card's "TAKE · OB" cannot disagree with
+// the auto-trader's door-2 pick for the same inputs (pinned in scripts/order-block-checks.ts). ──
+
+/**
+ * Pure: door 2's ELIGIBLE names — the TF selector under OB_DOOR_TF_SELECTOR_CONFIG (participation checks on,
+ * the five chart-timing checks off; its own maxCandidates cap, in TF's order), minus every name an earlier
+ * door already selected (`alreadySelected`: door 1's breakout picks).
+ */
+export function obDoorEligible(
+  runners: TfRunnerAt[],
+  context: Map<string, TfSymbolContext>,
+  alreadySelected: ReadonlySet<string>
+): TfCandidate[] {
+  return selectTfCandidates(runners, context, OB_DOOR_TF_SELECTOR_CONFIG).candidates.filter(
+    (c) => !alreadySelected.has(c.symbol)
+  );
+}
+
+/**
+ * Pure: the names door 2 TAKES this scan — an eligible name whose door-2 item is TRIGGERED, on the eligible
+ * name's side, not already taken through another door (`alreadyTaken`), each name once, in `items` order.
+ */
+export function obDoorTakes<C extends { symbol: string; side: 'CE' | 'PE' }>(
+  eligible: readonly C[],
+  items: readonly ObDoorItem[],
+  alreadyTaken: ReadonlySet<string>
+): { cand: C; item: ObDoorItem }[] {
+  const taken = new Set(alreadyTaken);
+  const out: { cand: C; item: ObDoorItem }[] = [];
+  for (const item of items) {
+    const cand = eligible.find((c) => c.symbol === item.symbol);
+    if (item.status !== 'triggered' || !cand || cand.side !== item.side || taken.has(item.symbol)) continue;
+    taken.add(item.symbol);
+    out.push({ cand, item });
+  }
+  return out;
+}
+
+/** The card's 10th dot: green = door 2 takes it now · amber = zone confirmed, waiting for the confirming candle ·
+ *  hollow = had a zone but no entry (missed / broken / expired / no confirmation, or triggered but not takeable) ·
+ *  grey = no order block on the trade's side today (or no data). */
+export type ObDoorDot = 'take' | 'waiting' | 'done' | 'none';
+
+export interface ObDoorBoardRow {
+  dot: ObDoorDot;
+  /** Door 2's read for this name and side (null = no zone today / no data). */
+  item: ObDoorItem | null;
+  /** In door 2's eligible set (OB_DOOR_TF_SELECTOR_CONFIG, within its cap) — before door 1's exclusion. */
+  eligible: boolean;
+  /** Plain English for the first door-2 participation check not met (null when eligible). */
+  needs: string | null;
+  /** The auto-trader takes this name through DOOR 2 this scan (never true for a door-1 pick). */
+  take: boolean;
+  /** Why a triggered order block is not taken through door 2, or null. */
+  blockedBy: string | null;
+}
+
+/**
+ * Pure: door 2 per card row — the SAME obDoorEligible + obDoorTakes the scanner runs. `door1Picked` = names the
+ * breakout selector picked from the same runners and context; `withheld` = why the card withholds every
+ * verdict right now (another day's board, a board too old, a stuck market), null when it would act — a
+ * withheld board takes nothing through door 2, exactly as it takes nothing through door 1.
+ */
+export function obDoorBoard(
+  rows: readonly { symbol: string; deltaR: number | null; pctChange: number | null }[],
+  runners: TfRunnerAt[],
+  context: Map<string, TfSymbolContext>,
+  door1Picked: ReadonlySet<string>,
+  items: ReadonlyMap<string, ObDoorItem | null>,
+  withheld: string | null
+): Map<string, ObDoorBoardRow> {
+  const live = withheld == null;
+  const allEligible = new Set(obDoorEligible(runners, context, new Set()).map((c) => c.symbol));
+  const eligible = obDoorEligible(runners, context, door1Picked);
+  const takes = new Set(
+    obDoorTakes(
+      eligible,
+      [...items.values()].filter((i): i is ObDoorItem => i != null),
+      door1Picked
+    ).map((t) => t.cand.symbol)
+  );
+  const out = new Map<string, ObDoorBoardRow>();
+  for (const r of rows) {
+    const item = items.get(r.symbol) ?? null;
+    const isEligible = allEligible.has(r.symbol);
+    const needs = isEligible
+      ? null
+      : (firstNeed(gateStrip(r.deltaR, r.pctChange, context.get(r.symbol), OB_DOOR_TF_SELECTOR_CONFIG), context.get(r.symbol), OB_DOOR_TF_SELECTOR_CONFIG) ??
+        'below the pick limit');
+    const take = live && takes.has(r.symbol);
+    const blockedBy =
+      item?.status !== 'triggered' || take
+        ? null
+        : door1Picked.has(r.symbol)
+          ? 'already picked by the breakout checks (door 1)'
+          : !isEligible
+            ? `fails door 2's participation checks — needs ${needs}`
+            : !live
+              ? withheld
+              : 'not taken';
+    const dot: ObDoorDot =
+      item == null
+        ? 'none'
+        : take || (item.status === 'triggered' && live && door1Picked.has(r.symbol))
+          ? 'take'
+          : item.status === 'waiting'
+            ? 'waiting'
+            : 'done';
+    out.set(r.symbol, { dot, item, eligible: isEligible, needs, take, blockedBy });
   }
   return out;
 }

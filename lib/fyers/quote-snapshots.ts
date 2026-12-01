@@ -92,3 +92,55 @@ export async function pruneQuoteSnapshotHistory(): Promise<number> {
      )`
   );
 }
+
+/**
+ * The equity price /api/live/quote serves as a row's `ltp` (and so the price the scanner decides on): the
+ * symbol's latest recorded EQ candle, unless a batched quote snapshot is newer than that candle's 5-min
+ * bucket. Names outside the Fyers priority set have no fresh candles (Standard-plan budget, 2026-11-17) —
+ * only a snapshot each cycle. A snapshot's open/high/low are the DAY's so far, never a 5-min bar.
+ */
+export function freshestEqQuote<C extends { bucketTs: number; close: number | null; open: number | null; high: number | null; low: number | null }>(
+  candle: C | undefined,
+  snap: QuoteSnapshot | undefined
+): { close: number | null; open: number | null; high: number | null; low: number | null } | undefined {
+  return snap && (!candle || snap.tsMs > (candle.bucketTs + 300) * 1000)
+    ? { close: snap.ltp, open: snap.open, high: snap.high, low: snap.low }
+    : candle;
+}
+
+/**
+ * DB-only: each symbol's `ltp` exactly as /api/live/quote derives it (freshestEqQuote over the latest EQ candle
+ * and the latest snapshot for `date`), plus a stamp of the readings it came from. No broker call.
+ */
+export async function loadRecordedEqPrices(
+  symbols: string[],
+  date: string
+): Promise<Map<string, { ltp: number | null; stamp: string }>> {
+  const out = new Map<string, { ltp: number | null; stamp: string }>();
+  if (symbols.length === 0) return out;
+  const placeholders = symbols.map(() => '?').join(',');
+  const candles = await prisma.$queryRawUnsafe<{ symbol: string; bucketTs: number; open: number; high: number; low: number; close: number }[]>(
+    `SELECT c.symbol, c.bucketTs, c.open, c.high, c.low, c.close
+       FROM fyers_candles c
+       JOIN (SELECT symbol, MAX(bucketTs) AS bucketTs
+               FROM fyers_candles WHERE date = ? AND instrument = 'EQ' AND symbol IN (${placeholders})
+              GROUP BY symbol) latest
+         ON latest.symbol = c.symbol AND latest.bucketTs = c.bucketTs
+      WHERE c.date = ? AND c.instrument = 'EQ'`,
+    date,
+    ...symbols,
+    date
+  );
+  const bySymbol = new Map(candles.map((c) => [c.symbol, { ...c, bucketTs: Number(c.bucketTs) }]));
+  const snaps = await getLatestQuoteSnapshots(symbols, date).catch(() => new Map<string, QuoteSnapshot>());
+  for (const symbol of symbols) {
+    const candle = bySymbol.get(symbol);
+    const snap = snaps.get(symbol);
+    const q = freshestEqQuote(candle, snap);
+    out.set(symbol, {
+      ltp: q?.close ?? null,
+      stamp: `${candle?.bucketTs ?? ''}:${candle?.close ?? ''}:${snap?.tsMs ?? ''}`,
+    });
+  }
+  return out;
+}

@@ -17,7 +17,20 @@ import {
 import { snapshotOrderBlocks, summarizeOrderBlocks } from '../lib/order-blocks/read';
 import { pickRetestZone, retestItem, retestSpotPlan } from '../lib/order-blocks/retest';
 import { DEFAULT_TF_SELECTOR_CONFIG, OB_DOOR_TF_SELECTOR_CONFIG, RETEST_TF_SELECTOR_CONFIG } from '../lib/tf-live/selector';
-import { OB_DOOR_RULES, obDoorForBars, obDoorItem, pickObDoorZone } from '../lib/order-blocks/ob-door';
+import {
+  OB_DOOR_RULES,
+  obDoorBoard,
+  obDoorEligible,
+  obDoorForBars,
+  obDoorItem,
+  obDoorTakes,
+  pickObDoorZone,
+  type ObDoorItem,
+  type ObDoorStatus,
+} from '../lib/order-blocks/ob-door';
+import { LIVE_TF_SELECTOR_CONFIG, selectTfCandidates, type TfSymbolContext } from '../lib/tf-live/selector';
+import type { TfRunnerAt } from '../lib/tf-live/race';
+import { freshestEqQuote } from '../lib/fyers/quote-snapshots';
 import { closeBreaks, OB_SWING_RULES, sessionStructure, structureBreaks, type CloseBreak } from '../lib/order-blocks/structure';
 import type { ObPivot } from '../lib/order-blocks/engine';
 import { TARGET_RR } from '../lib/trade-suggest/config';
@@ -535,4 +548,167 @@ export function runOrderBlockChecks(check: CheckFn): void {
     if (pre.blocks.some((b) => b.confirmedAtMs > t) || ids !== expected) prefixOk = false;
   }
   check('ob: replay at every bar shows exactly the blocks confirmed by then', prefixOk);
+
+  runObDoorCardChecks(check);
+}
+
+/**
+ * The /live TF Climbers card's door-2 TAKE ⇔ the scanner's door-2 pick, for the same inputs (2026-12-01).
+ * The card (app/api/tf/race/route.ts → obDoorBoard) and the scanner (lib/trade-suggest/engine.ts →
+ * obDoorEligible + obDoorTakes) are composed here exactly as each file composes them, over every item status
+ * and with the board live or withheld. Door 1 (the nine checks) is untouched: its picks never become door-2
+ * takes and its selector config is still the scanner's.
+ */
+function runObDoorCardChecks(check: CheckFn): void {
+  const runner = (symbol: string, rankNow: number, deltaR: number | null, pctChange: number | null): TfRunnerAt => ({
+    symbol,
+    rankNow,
+    rankAtBaseline: rankNow,
+    climb: 0,
+    rFactorNow: 5 - rankNow * 0.1,
+    rFactorAgo: deltaR == null ? null : 5 - rankNow * 0.1 - deltaR,
+    deltaR,
+    pctChange,
+  });
+  const ctx = (over: Partial<TfSymbolContext> = {}): TfSymbolContext => ({
+    dayMovePct: 1.0,
+    breakout: true,
+    breakout15: true,
+    tfBeacon: 'BULL',
+    premValueCr: 50,
+    sinceEntryPct: 0.8,
+    stretch: { rangeUsed: 1, firstCandle: 0.4, fromPrevClosePct: 1.5, fromPrevCloseAdr: 1 },
+    nseLists: { oiBuildupRank: 3, mostActiveRank: null, complete: true },
+    ...over,
+  });
+  // A: passes all nine (door 1). B: chasing (door 2 only). C: no ORB, PE side (door 2 only).
+  // D: thin options pool (neither). E: frozen R (neither). F: not in the NSE lists (neither).
+  // G: extended since 09:45 and quiet move (door 2 only). H: no beacon (door 2 only).
+  const runners = [
+    runner('AAA', 1, 0.4, 1.2),
+    runner('BBB', 2, 0.3, 2.5),
+    runner('CCC', 3, 0.3, -1.1),
+    runner('DDD', 4, 0.3, 1.0),
+    runner('EEE', 5, 0.01, 1.0),
+    runner('FFF', 6, 0.3, 1.0),
+    runner('GGG', 7, 0.3, 1.0),
+    runner('HHH', 8, 0.3, 1.0),
+  ];
+  const context = new Map<string, TfSymbolContext>([
+    ['AAA', ctx()],
+    ['BBB', ctx({ stretch: { rangeUsed: 2, firstCandle: 1.6, fromPrevClosePct: 4, fromPrevCloseAdr: 2.6 } })],
+    ['CCC', ctx({ breakout: false, tfBeacon: 'BEAR', dayMovePct: 1.1, sinceEntryPct: 0.6 })],
+    ['DDD', ctx({ premValueCr: 5 })],
+    ['EEE', ctx()],
+    ['FFF', ctx({ nseLists: { oiBuildupRank: null, mostActiveRank: null, complete: true } })],
+    ['GGG', ctx({ sinceEntryPct: 3.5, dayMovePct: 0.05 })],
+    ['HHH', ctx({ tfBeacon: null })],
+  ]);
+  const sideOf = (r: TfRunnerAt): 'CE' | 'PE' => ((r.pctChange ?? 0) > 0 ? 'CE' : 'PE');
+
+  // Door 1 exactly as each reads it: the card with LIVE_TF_SELECTOR_CONFIG, the scanner with the default.
+  check('door 2 card: the card judges door 1 with the scanner\'s own selector config', JSON.stringify(LIVE_TF_SELECTOR_CONFIG) === JSON.stringify(DEFAULT_TF_SELECTOR_CONFIG));
+  const door1 = new Set(selectTfCandidates(runners, context, LIVE_TF_SELECTOR_CONFIG).candidates.map((c) => c.symbol));
+  const engineBreakout = new Set(selectTfCandidates(runners, context).candidates.map((c) => c.symbol));
+  const engineEligible = obDoorEligible(runners, context, engineBreakout);
+  check(
+    'door 2 card: fixture covers door 1, door-2-only and neither',
+    [...door1].join(',') === 'AAA' && engineEligible.map((c) => c.symbol).join(',') === 'BBB,CCC,GGG,HHH',
+    `door1=${[...door1].join(',')} door2=${engineEligible.map((c) => c.symbol).join(',')}`
+  );
+  check(
+    'door 2 card: obDoorEligible is the old engine expression (OB config minus the breakout set)',
+    JSON.stringify(engineEligible) ===
+      JSON.stringify(selectTfCandidates(runners, context, OB_DOOR_TF_SELECTOR_CONFIG).candidates.filter((c) => !engineBreakout.has(c.symbol)))
+  );
+
+  const statuses: (ObDoorStatus | null)[] = ['triggered', 'waiting', 'no-confirmation', 'missed', 'broken', 'expired', null];
+  const itemFor = (r: TfRunnerAt, status: ObDoorStatus): ObDoorItem => ({
+    symbol: r.symbol,
+    side: sideOf(r),
+    rule: '3/3',
+    zoneLow: 100,
+    zoneHigh: 101,
+    zoneConfirmedAt: '10:00',
+    stopSpot: sideOf(r) === 'CE' ? 100 : 101,
+    status,
+    confirmedBy: status === 'waiting' ? null : '10:00',
+    ltp: 102,
+    call: `${r.symbol} ${status}`,
+  });
+  let agree = true;
+  let door1Safe = true;
+  let dotsOk = true;
+  let sawTake = false;
+  const detail: string[] = [];
+  // Every status on every name, plus every rotation of the statuses across the names.
+  const assignments: (ObDoorStatus | null)[][] = [
+    ...statuses.map((st) => runners.map(() => st)),
+    ...statuses.map((_, off) => runners.map((__, i) => statuses[(i + off) % statuses.length])),
+  ];
+  for (const assign of assignments) {
+    const all = new Map<string, ObDoorItem | null>(runners.map((r, i) => [r.symbol, assign[i] == null ? null : itemFor(r, assign[i]!)]));
+    // Scanner (engine.ts): items only for door-2 names not already taken; then obDoorTakes.
+    const tfBySymbol = new Set(engineBreakout);
+    const names = engineEligible.filter((c) => !tfBySymbol.has(c.symbol));
+    const doorItems = names.map((c) => all.get(c.symbol)).filter((i): i is ObDoorItem => i != null);
+    const engineTakes = new Set(obDoorTakes(names, doorItems, tfBySymbol).map((t) => t.cand.symbol));
+    for (const withheld of [null, 'board too old'] as const) {
+      const board = obDoorBoard(runners, runners, context, door1, all, withheld);
+      const cardTakes = new Set([...board].filter(([, v]) => v.take).map(([k]) => k));
+      const expected = withheld == null ? engineTakes : new Set<string>();
+      if ([...cardTakes].sort().join(',') !== [...expected].sort().join(',')) {
+        agree = false;
+        detail.push(`${assign.join('/')} withheld=${withheld}: card ${[...cardTakes]} engine ${[...expected]}`);
+      }
+      if (cardTakes.size > 0) sawTake = true;
+      for (const s of door1) if (board.get(s)?.take) door1Safe = false;
+      for (const [sym, v] of board) {
+        const it = all.get(sym) ?? null;
+        const want = it == null ? 'none' : v.take || (it.status === 'triggered' && withheld == null && door1.has(sym)) ? 'take' : it.status === 'waiting' ? 'waiting' : 'done';
+        if (v.dot !== want || (v.take && v.dot !== 'take')) dotsOk = false;
+      }
+    }
+  }
+  check('door 2 card: card TAKE · OB ⇔ scanner door-2 pick, every status, live or withheld', agree && sawTake, detail.slice(0, 3).join(' | '));
+  check('door 2 card: a door-1 pick is never a door-2 take (door 1 unchanged)', door1Safe);
+  check('door 2 card: dot = green take / amber waiting / hollow no entry / grey no zone', dotsOk);
+  const allTriggered = new Map<string, ObDoorItem | null>(runners.map((r) => [r.symbol, itemFor(r, 'triggered')]));
+  const b = obDoorBoard(runners, runners, context, door1, allTriggered, null);
+  check(
+    'door 2 card: a triggered block on a name that fails door 2\'s checks is hollow and says why',
+    b.get('DDD')?.dot === 'done' && b.get('DDD')?.take === false && /options pool/.test(b.get('DDD')?.blockedBy ?? '') && b.get('DDD')?.eligible === false
+  );
+  check('door 2 card: door-2-only names with a triggered block are TAKE · OB', ['BBB', 'CCC', 'GGG', 'HHH'].every((s) => b.get(s)?.take === true));
+  check('door 2 card: a stale / withheld board takes nothing through door 2', [...obDoorBoard(runners, runners, context, door1, allTriggered, 'stale').values()].every((v) => !v.take));
+
+  // Source pins: both readers call the shared functions (a re-implementation would drift).
+  const engineSrc = readFileSync('lib/trade-suggest/engine.ts', 'utf8');
+  const raceSrc = readFileSync('app/api/tf/race/route.ts', 'utf8');
+  check(
+    'door 2 card: the scanner uses obDoorEligible + obDoorTakes',
+    engineSrc.includes('obDoorEligible(race.runners, context, breakoutSet)') && engineSrc.includes('obDoorTakes(names, doorItems, new Set(tfBySymbol.keys()))')
+  );
+  check(
+    'door 2 card: the route uses obDoorBoard on the card\'s door-1 picks; door 1\'s TAKE line is unchanged',
+    raceSrc.includes('obDoorBoard(shown, candidates.runners, context, picked, doorItems, door2Withheld)') &&
+      raceSrc.includes('const tradeable = verdictsLive && !sidewaysBlocks && picked.has(r.symbol);') &&
+      raceSrc.includes('tradeable: tradeable || obTake')
+  );
+  check(
+    'door 2 card: the card prices names with the scanner\'s quote rule (freshestEqQuote in /api/live/quote)',
+    readFileSync('app/api/live/quote/route.ts', 'utf8').includes('freshestEqQuote(eqMap.get(s), quoteSnaps.get(s))') &&
+      readFileSync('lib/fyers/quote-snapshots.ts', 'utf8').includes('const q = freshestEqQuote(candle, snap);') &&
+      raceSrc.includes('loadRecordedEqPrices(')
+  );
+  const candle = { bucketTs: 1_000_000, open: 10, high: 11, low: 9, close: 10.5 };
+  const snap = (tsMs: number) => ({ symbol: 'X', tsMs, ltp: 12, open: 10, high: 12, low: 9, prevClose: 9.5, volume: 1 });
+  check(
+    'quote rule: a snapshot newer than the candle\'s bar wins; otherwise the candle; neither → undefined',
+    freshestEqQuote(candle, snap((1_000_000 + 301) * 1000))?.close === 12 &&
+      freshestEqQuote(candle, snap((1_000_000 + 300) * 1000))?.close === 10.5 &&
+      freshestEqQuote(undefined, snap(1))?.close === 12 &&
+      freshestEqQuote(candle, undefined)?.close === 10.5 &&
+      freshestEqQuote(undefined, undefined) === undefined
+  );
 }

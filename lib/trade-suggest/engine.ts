@@ -22,7 +22,7 @@
 import { orderBlockRead } from '@/lib/order-blocks/read';
 import { buildRetestWatchlist, retestSpotPlan, type RetestWatchItem } from '@/lib/order-blocks/retest';
 import { saveRetestWatchlist } from '@/lib/order-blocks/retest-store';
-import { buildObDoorList, type ObDoorItem } from '@/lib/order-blocks/ob-door';
+import { buildObDoorList, obDoorEligible, obDoorTakes, type ObDoorItem } from '@/lib/order-blocks/ob-door';
 import { setupScore } from '@/app/live/_lib/setup-score';
 import type { LiveQuoteResponse, LiveUrgencyRow } from '@/app/live/_lib/types';
 import { prisma } from '@/lib/db';
@@ -95,7 +95,6 @@ import {
   describeRejections,
   selectTfCandidates,
   RETEST_TF_SELECTOR_CONFIG,
-  OB_DOOR_TF_SELECTOR_CONFIG,
   type TfCandidate,
   type TfSymbolContext,
 } from '@/lib/tf-live/selector';
@@ -636,9 +635,8 @@ export async function runTradeSuggest(
       doorWindow
     );
     base.obDoorList = doorItems;
-    for (const item of doorItems) {
-      const cand = names.find((c) => c.symbol === item.symbol);
-      if (item.status !== 'triggered' || !cand || tfBySymbol.has(item.symbol)) continue;
+    // The take rule is shared with the /live card (obDoorTakes), so the card's "TAKE · OB" is this pick.
+    for (const { cand, item } of obDoorTakes(names, doorItems, new Set(tfBySymbol.keys()))) {
       obDoorTriggered.set(item.symbol, item);
       tfBySymbol.set(item.symbol, cand);
       base.tfSelection?.selected.push({
@@ -1281,9 +1279,8 @@ async function buildTfSelection(
   const retestCandidates = selectTfCandidates(race.runners, context, RETEST_TF_SELECTOR_CONFIG).candidates.filter(
     (c) => !breakoutSet.has(c.symbol)
   );
-  const obDoorCandidates = selectTfCandidates(race.runners, context, OB_DOOR_TF_SELECTOR_CONFIG).candidates.filter(
-    (c) => !breakoutSet.has(c.symbol)
-  );
+  // Door 2 eligibility — the SAME call the /live card makes (lib/order-blocks/ob-door.ts obDoorEligible).
+  const obDoorCandidates = obDoorEligible(race.runners, context, breakoutSet);
   return {
     tradeable: true,
     candidates: result.candidates,

@@ -9,6 +9,8 @@
  * stalled, and what climbed earlier but left the top 20 (DROPPED — never just
  * vanishes). Every verdict comes from /api/tf/race, which runs the SAME selector
  * the auto-trader uses; the nine dots are that selector's checks in its own order.
+ * The 10th dot is DOOR 2, the order-block entry (lib/order-blocks/ob-door.ts): the route runs the scanner's
+ * own obDoorEligible + obDoorTakes, so a "TAKE · OB" row is a name the auto-trader takes through door 2.
  *
  * Still participation evidence, not a standalone buy signal: the route withholds
  * every verdict off a stale or other-day board, and this card never re-derives one.
@@ -40,7 +42,12 @@ interface TfBoardRow {
   deltaR: number | null;
   pctChange: number | null;
   side: 'CE' | 'PE';
+  /** TAKE through either door (the route already withholds it off a stale board or a stuck market). */
   tradeable: boolean;
+  /** 'breakout' = all nine checks (door 1); 'order-block' = a triggered order block (door 2). */
+  takeDoor?: 'breakout' | 'order-block' | null;
+  /** Door 2 — the 10th dot. Absent from an older route response. */
+  obDoor?: ObDoorRow | null;
   blockedBy: string | null;
   premValueCr: number | null;
   sinceEntryPct: number | null;
@@ -65,6 +72,27 @@ interface TfBoardRow {
   sectorStrength: SectorStrength | null;
   /** Advisory only (the dashed "T" dot): TradeFinder-style "trend day" chart shape. */
   trendShape: TrendShape | null;
+}
+
+/** Door 2's order-block read for one row (lib/order-blocks/ob-door.ts ObDoorBoardRow, as JSON). */
+interface ObDoorRow {
+  dot: 'take' | 'waiting' | 'done' | 'none';
+  item: {
+    side: 'CE' | 'PE';
+    rule: '3/3' | '3/2';
+    zoneLow: number;
+    zoneHigh: number;
+    zoneConfirmedAt: string;
+    stopSpot: number;
+    status: 'waiting' | 'triggered' | 'no-confirmation' | 'missed' | 'broken' | 'expired';
+    confirmedBy: string | null;
+    ltp: number | null;
+    call: string;
+  } | null;
+  eligible: boolean;
+  needs: string | null;
+  take: boolean;
+  blockedBy: string | null;
 }
 
 interface DroppedClimber {
@@ -171,6 +199,78 @@ function GateTipContent({ index, status }: { index: number; status?: string }) {
   );
 }
 
+/** What the 10th dot (door 2, the order-block entry) means, in plain English. */
+const OB_HELP =
+  "Door 2 — the order-block entry, a second way in. It needs the TradeFinder checks (climbing, moving, options pool, in the OI / active list) but not the five chart-timing ones (our ORB, TF beacon, not extended, not chasing, move started). It triggers when an order block on the trade's side (bullish for a Call, bearish for a Put) is confirmed inside the entry window under the 3/3 or 3/2 swing rule, and the NEXT 5-min candle closes the trade's way — the auto-trader enters at the first scan after that candle only. Green = it takes this name now; amber = zone confirmed, waiting for the confirming candle; hollow = had a zone but no entry (missed, broken, expired, no confirmation, or the TF checks fail); grey = no order block on this side today.";
+
+const OB_STATUS: Record<NonNullable<ObDoorRow['item']>['status'], string> = {
+  triggered: 'triggered — confirmed by the next candle',
+  waiting: "waiting for the next 5-min candle to close the trade's way",
+  'no-confirmation': "the next candle did not close the trade's way — no entry",
+  missed: 'the one-scan chance has passed (or no live price) — no late entry',
+  broken: 'broken — closed through, or price at/through the stop',
+  expired: 'expired — outside the entry window or at session end',
+};
+
+const rs = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+/** Plain-English state of door 2 for one row — used by the dot's tooltip and the row details. */
+function describeObDoor(ob: ObDoorRow | null | undefined): string[] {
+  if (ob == null) return ['No order-block read (data unavailable).'];
+  const it = ob.item;
+  const lines: string[] = [];
+  if (it == null) {
+    lines.push("No order block on the trade's side confirmed today inside the entry window.");
+  } else {
+    lines.push(
+      `${it.side === 'CE' ? 'Bullish' : 'Bearish'} zone ${rs(it.zoneLow)}–${rs(it.zoneHigh)} (${it.rule} rule), confirmed ${it.zoneConfirmedAt}${it.confirmedBy ? `, confirming candle ${it.confirmedBy}` : ''}.`
+    );
+    lines.push(`Status: ${OB_STATUS[it.status]}.`);
+    if (ob.take) lines.push(it.call);
+    else if (ob.blockedBy) lines.push(`Not taken: ${ob.blockedBy}.`);
+  }
+  lines.push(
+    ob.eligible
+      ? "Door 2's TradeFinder checks: met."
+      : `Door 2's TradeFinder checks: not met${ob.needs ? ` — needs ${ob.needs}` : ''}.`
+  );
+  return lines;
+}
+
+/** The 10th dot — door 2. Numbered like a check because it is a real way in, not advice. */
+function ObDoorDot({ ob }: { ob: ObDoorRow | null | undefined }) {
+  const dot = ob?.dot ?? 'none';
+  const cls =
+    dot === 'take'
+      ? 'bg-emerald-500 border-emerald-500 text-white'
+      : dot === 'waiting'
+        ? 'bg-amber-400 border-amber-400 text-white'
+        : dot === 'done'
+          ? 'border-zinc-400 bg-transparent text-zinc-500 dark:text-zinc-400'
+          : 'border-zinc-300 bg-zinc-200 text-zinc-500 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-300';
+  const state = dot === 'take' ? 'takes it now' : dot === 'waiting' ? 'waiting' : dot === 'done' ? 'no entry' : 'no order block';
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className={`ml-0.5 inline-flex h-3 min-w-3 items-center justify-center rounded-full border px-0.5 text-[6px] leading-none font-semibold tabular-nums ${cls}`}
+        >
+          10
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="block max-w-[260px] px-2 py-1 text-[10px] leading-snug">
+        <b>10. order block (door 2) — {state}</b>
+        {describeObDoor(ob).map((line) => (
+          <span key={line} className="mt-0.5 block font-normal">
+            {line}
+          </span>
+        ))}
+        <span className="mt-0.5 block font-normal opacity-90">{OB_HELP}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** What the advisory "S" (sector strength) dot means, in plain English. */
 const SECTOR_HELP = `Sector strength — NOT a check; a stock climbs and is taken without it. Is this stock's sector one of the top ${SECTOR_TOP_N} movers in the trade's direction (up for a Call, down for a Put)? Uses TradeFinder's own sector reading, for direction and rank only. Green = the sector is strong and with the trade; hollow = not (weaker, flat, or against); grey = no sector reading.`;
 
@@ -231,17 +331,19 @@ function TrendDayDot({ shape }: { shape: TrendShape | null }) {
   );
 }
 
-/** Nine numbered dots in the selector's order (+ the dashed advisory "S" and "T", lettered so they never read as checks 10 and 11). Green = passed, hollow = failed, grey = no data — never green without evidence. */
+/** Nine numbered dots in the selector's order, then 10 = door 2 (order block), then the dashed advisory "S" and "T" (lettered so they never read as checks). Green = passed, hollow = failed, grey = no data — never green without evidence. */
 function GateDots({
   gates,
   sector,
   side,
   trendShape,
+  obDoor,
 }: {
   gates: GateStrip;
   sector: SectorStrength | null;
   side: 'CE' | 'PE';
   trendShape: TrendShape | null;
+  obDoor: ObDoorRow | null | undefined;
 }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5" aria-label="checks">
@@ -267,6 +369,7 @@ function GateDots({
           </Tooltip>
         );
       })}
+      <ObDoorDot ob={obDoor} />
       <SectorDot sector={sector} side={side} />
       <TrendDayDot shape={trendShape} />
     </span>
@@ -292,6 +395,22 @@ function GateLegend() {
           </Tooltip>
         </li>
       ))}
+      <li>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button" className="inline-flex cursor-help items-center gap-0.5 hover:text-foreground">
+              <span className="inline-flex h-2.5 min-w-2.5 items-center justify-center rounded-full border border-zinc-300 px-px text-[5px] leading-none font-semibold tabular-nums dark:border-zinc-600">
+                10
+              </span>
+              order block <i className="not-italic opacity-70">(door 2)</i>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="block max-w-[260px] px-2 py-1 text-[10px] leading-snug">
+            <b>10. order block (door 2)</b>
+            <span className="mt-0.5 block font-normal opacity-90">{OB_HELP}</span>
+          </TooltipContent>
+        </Tooltip>
+      </li>
       <li>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -462,6 +581,10 @@ function Details({ r }: { r: TfBoardRow }) {
                   .join(' · ')}
         </dd>
       </div>
+      <div className="col-span-full" title="Door 2 — the order-block entry (the 10th dot).">
+        <dt className="inline text-muted-foreground">order block </dt>
+        <dd className="inline">{describeObDoor(r.obDoor).join(' ')}</dd>
+      </div>
       {r.needs && <div className="col-span-full">needs: {r.needs}</div>}
       <div className="col-span-full">
         {GATE_ORDER.map((k) => (
@@ -503,6 +626,16 @@ function TakeRow({ r, date, canHover }: { r: TfBoardRow; date: string; canHover:
         >
           {r.side}
         </span>
+        <span
+          title={
+            r.takeDoor === 'order-block'
+              ? 'Taken through door 2: its order block was confirmed by the next candle.'
+              : 'Taken through door 1: all nine checks pass.'
+          }
+          className="shrink-0 rounded bg-emerald-600/15 px-1 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+        >
+          {r.takeDoor === 'order-block' ? 'TAKE · OB' : 'TAKE'}
+        </span>
         <OrderBlockPeek symbol={r.symbol} date={date} {...obProps(r.side, date)} className="text-[14px] font-bold text-foreground" />
         <span className={`text-[12px] font-semibold tabular-nums ${bull ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}`}>
           {pct(r.pctChange)}
@@ -519,10 +652,13 @@ function TakeRow({ r, date, canHover }: { r: TfBoardRow; date: string; canHover:
         </span>
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
-        <GateDots gates={r.gates} sector={r.sectorStrength} side={r.side} trendShape={r.trendShape} />
+        <GateDots gates={r.gates} sector={r.sectorStrength} side={r.side} trendShape={r.trendShape} obDoor={r.obDoor} />
         <span>{GATE_ORDER.map((k) => GATE_LABEL[k]).join(' · ')}</span>
         {r.climbingSince != null && <span>· climbing since {hhmm(r.climbingSince)}</span>}
       </div>
+      {r.takeDoor === 'order-block' && r.obDoor?.item && (
+        <p className="mt-0.5 text-[10px] leading-snug text-foreground">{r.obDoor.item.call}</p>
+      )}
       {tap && open && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} className="mt-1" />}
     </div>
   );
@@ -565,7 +701,7 @@ function WatchRow({ r, dim = false, date, canHover = false }: { r: TfBoardRow; d
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          <GateDots gates={r.gates} sector={r.sectorStrength} side={r.side} trendShape={r.trendShape} />
+          <GateDots gates={r.gates} sector={r.sectorStrength} side={r.side} trendShape={r.trendShape} obDoor={r.obDoor} />
           <ChartLink symbol={r.symbol} />
         </span>
       </button>
@@ -709,7 +845,8 @@ export function TfRaceCard() {
       </header>
       <p className="border-b border-border px-2 py-1 text-[10px] leading-snug text-muted-foreground">
         TF Intraday Boost top {data?.rankLimit ?? TF_RACE_MAX_RANK}. A name is <b className="text-emerald-700 dark:text-emerald-300">TAKE</b> when it passes all
-        nine checks — the same ones the auto-trader uses. Participation evidence, not a buy signal by itself.
+        nine checks — the same ones the auto-trader uses — or when its order block triggers (dot 10, door 2:{' '}
+        <b className="text-emerald-700 dark:text-emerald-300">TAKE · OB</b>). Participation evidence, not a buy signal by itself.
       </p>
       <GateLegend />
       <div className="flex-1 px-2 py-1.5">
@@ -763,7 +900,7 @@ export function TfRaceCard() {
               </div>
             ) : (
               <p className="rounded border border-dashed border-border px-2 py-1.5 text-center text-[10px] text-muted-foreground">
-                Nothing passes all nine checks right now.{watch.length > 0 ? ' Closest names below.' : ''}
+                Nothing passes all nine checks or triggers an order block right now.{watch.length > 0 ? ' Closest names below.' : ''}
               </p>
             )}
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminOnly } from '@/lib/auth/server';
 import { getAutoTradeDates, getTradesByDate } from '@/lib/auto-trade/store';
+import { entryKindFields } from '@/lib/auto-trade/entry-kind';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -37,7 +38,8 @@ export async function GET(req: Request) {
     return NextResponse.json({
       success: true,
       date,
-      trades,
+      // Entry kind first, in words too: NULL reads as "not recorded", never as a breakout.
+      trades: trades.map((t) => ({ ...entryKindFields(t), ...t })),
       summary: {
         trades: closed.length,
         wins,
