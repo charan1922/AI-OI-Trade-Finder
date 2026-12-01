@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db';
 import { isMarketHours, todayIST } from '@/lib/market-data';
 import { approximateTfRFactor, computeRFactor } from '@/lib/r-factor';
 import { getNseOiLatestForSymbols } from '@/lib/fyers/candle-store';
-import { getLatestQuoteSnapshots, type QuoteSnapshot } from '@/lib/fyers/quote-snapshots';
+import { freshestEqQuote, getLatestQuoteSnapshots, type QuoteSnapshot } from '@/lib/fyers/quote-snapshots';
 import { getNseOiRowMap, LIVE_PATH_NSE_WAIT_MS } from '@/lib/nse/combined-oi';
 import type { OiStock } from '@/lib/nse/pulse';
 import { addToUniverse } from '@/lib/fyers/symbols';
@@ -191,12 +191,8 @@ async function computeQuotePayload(symbols: string[], includeAllFno = false): Pr
     // budget, 2026-11-17) — only a batched snapshot each cycle. Use it when it
     // is newer than the last candle's close. A snapshot's open/high/low are the
     // DAY's so far, never a 5-min bar; missing values stay null, never 0.
-    const candle = eqMap.get(s);
-    const snap = quoteSnaps.get(s);
-    const eqQ: { close: number | null; open: number | null; high: number | null; low: number | null } | undefined =
-      snap && (!candle || snap.tsMs > (candle.bucketTs + 300) * 1000)
-        ? { close: snap.ltp, open: snap.open, high: snap.high, low: snap.low }
-        : candle;
+    // freshestEqQuote is the ONE rule — the /live TF Climbers card's door-2 read prices names with it too.
+    const eqQ = freshestEqQuote(eqMap.get(s), quoteSnaps.get(s));
     const futQ = futMap.get(s);
     const ltp = eqQ?.close ?? null;
     const open = eqQ?.open ?? 0;

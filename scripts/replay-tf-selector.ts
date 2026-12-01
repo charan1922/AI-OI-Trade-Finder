@@ -35,8 +35,8 @@ process.loadEnvFile('.env.local');
 import { prisma } from '@/lib/db';
 import { getTfBoardsForDate, tfCandidatesAtMinute, type TfBoardAt } from '@/lib/tf-live/race';
 import { getTfEligibleSectors } from '@/lib/trade-suggest/candidates';
-import { DEFAULT_TF_SELECTOR_CONFIG, OB_DOOR_TF_SELECTOR_CONFIG, selectTfCandidates, type TfSelectorConfig, type TfSymbolContext } from '@/lib/tf-live/selector';
-import { obDoorForBars } from '@/lib/order-blocks/ob-door';
+import { DEFAULT_TF_SELECTOR_CONFIG, selectTfCandidates, type TfSelectorConfig, type TfSymbolContext } from '@/lib/tf-live/selector';
+import { obDoorEligible, obDoorForBars } from '@/lib/order-blocks/ob-door';
 import { retestSpotPlan } from '@/lib/order-blocks/retest';
 import { firstNeed, gateStrip, GATE_LABEL, GATE_ORDER } from '@/lib/tf-live/board-view';
 import { getTfBeaconsAt } from '@/lib/tf-live/beacon';
@@ -332,9 +332,7 @@ async function main(): Promise<void> {
       // ── Door 2 (order block), only after door 1 had its turn at this minute — the live engine's code ──
       if (OB_DOOR === 'on') {
         const door1 = new Set(candidates.map((c) => c.symbol));
-        const eligibleNow = selectTfCandidates(race.runners, context, OB_DOOR_TF_SELECTOR_CONFIG).candidates.filter(
-          (c) => !door1.has(c.symbol)
-        );
+        const eligibleNow = obDoorEligible(race.runners, context, door1);
         for (const c of eligibleNow) {
           if (takenToday.has(c.symbol) || door2Seen.has(c.symbol)) continue;
           const sb = (bySym.get(c.symbol) ?? []).filter((b) => b.high > 0);

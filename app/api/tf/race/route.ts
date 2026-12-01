@@ -43,6 +43,8 @@ import type { TrendShape } from '@/lib/tf-live/trend-shape';
 import type { NseListMembership } from '@/lib/nse/live-lists';
 import { loadVisibleNseLists } from '@/lib/nse/live-lists';
 import { MARKET_SIDEWAYS_GATE, TF_BOARD_MAX_AGE_MIN, TF_RACE_MAX_RANK } from '@/lib/trade-suggest/config';
+import { obDoorBoard, obDoorItemsForCard, type ObDoorBoardRow } from '@/lib/order-blocks/ob-door';
+import { loadRecordedEqPrices } from '@/lib/fyers/quote-snapshots';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -277,6 +279,38 @@ async function buildBody(today: string, nowMin: number) {
     const sidewaysBlocks = marketSideways?.stuck === true;
     if (sidewaysBlocks && marketSideways) verdictNote = marketSideways.reason;
 
+    // ── DOOR 2 (order block) per row — lib/order-blocks/ob-door.ts, the SAME obDoorEligible + obDoorTakes the
+    // scanner runs (engine.ts), on the same entry window (runtime auto-trade settings) and the same recorded
+    // 5-min candles (loadObBars — no broker call). PRICE: loadRecordedEqPrices applies freshestEqQuote, the rule
+    // /api/live/quote uses for the `ltp` the scanner decides on — so with the same recorded rows the price is
+    // the same. It can still differ in TIME: the scanner reads at its scan, the card at its last recompute
+    // (cached per 5-min bar, refreshed when a new candle / snapshot lands). Door-2 ELIGIBILITY reads this
+    // card's recorded context (pool from oi_intraday at the board minute) where the scanner reads live NSE
+    // rows — the same known difference door 1's dots already carry. The engine also skips names its RETEST
+    // door triggered this scan; the card does not compute retests, so such a name would read "TAKE · OB" here
+    // while the scanner books it as a retest (still a take).
+    const door2Withheld = !verdictsLive
+      ? (verdictNote ?? 'the board is not one the scanner would act on')
+      : sidewaysBlocks
+        ? 'no trade — sideways market (market-sideways gate)'
+        : null;
+    // Best-effort like the rest of the board: a door-2 failure leaves the 10th dot grey and takes nothing.
+    let door2 = new Map<string, ObDoorBoardRow>();
+    try {
+      const win = await entryWindow();
+      const prices = await loadRecordedEqPrices(
+        entries.map((e) => e.symbol),
+        date
+      ).catch(() => new Map<string, { ltp: number | null; stamp: string }>());
+      const doorItems = await obDoorItemsForCard(entries, date, Date.now(), prices, {
+        startMin: win.windowStartMin,
+        endMin: win.windowEndMin,
+      });
+      door2 = obDoorBoard(shown, candidates.runners, context, picked, doorItems, door2Withheld);
+    } catch (error) {
+      console.warn(`[TfRace] order-block door unavailable: ${(error as Error).message}`);
+    }
+
     board = shown.map((r) => {
       const side: 'CE' | 'PE' = (r.pctChange ?? 0) > 0 ? 'CE' : 'PE';
       const ctx = context.get(r.symbol);
@@ -284,6 +318,9 @@ async function buildBody(today: string, nowMin: number) {
       // rather than in the card means no consumer of this route can render a
       // stale board as actionable.
       const tradeable = verdictsLive && !sidewaysBlocks && picked.has(r.symbol);
+      // Door 2: withheld under the same stale-board / sideways rules inside obDoorBoard; never a door-1 pick.
+      const ob = door2.get(r.symbol) ?? null;
+      const obTake = ob?.take === true;
       const gates = gateStrip(r.deltaR, r.pctChange, ctx, LIVE_TF_SELECTOR_CONFIG);
       const needs = firstNeed(gates, ctx, LIVE_TF_SELECTOR_CONFIG);
       return {
@@ -295,12 +332,16 @@ async function buildBody(today: string, nowMin: number) {
         deltaR: r.deltaR,
         pctChange: r.pctChange,
         side,
-        tradeable,
+        tradeable: tradeable || obTake,
+        // Which door takes it: 'breakout' = all nine checks (door 1), 'order-block' = door 2.
+        takeDoor: tradeable ? ('breakout' as const) : obTake ? ('order-block' as const) : null,
+        // The 10th dot: door 2's order-block read for this name and side.
+        obDoor: ob,
         // First failing gate, in the order selectTfCandidates checks them, so
         // the card explains the engine instead of guessing alongside it. A name
         // that cleared every gate on a board too old to act on is labelled as
         // exactly that — never left reading as a pass.
-        blockedBy: tradeable
+        blockedBy: tradeable || obTake
           ? null
           : picked.has(r.symbol)
             ? stale
@@ -378,7 +419,11 @@ interface TfBoardRow {
   deltaR: number | null;
   pctChange: number | null;
   side: 'CE' | 'PE';
+  /** TAKE through either door: all nine checks (door 1) OR a triggered order block (door 2). */
   tradeable: boolean;
+  takeDoor: 'breakout' | 'order-block' | null;
+  /** Door 2 (order block) for this name — the 10th dot. Null only if the read failed outright. */
+  obDoor: ObDoorBoardRow | null;
   blockedBy: string | null;
   premValueCr: number | null;
   sinceEntryPct: number | null;
