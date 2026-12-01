@@ -18,6 +18,7 @@ import { internalAuthHeaders } from '@/lib/trade-suggest/candidates';
 import { getSuggestions } from '@/lib/trade-suggest/store';
 import { getTfBoardsForDate } from '@/lib/tf-live/race';
 import { getLatestTfRFactorBySymbol } from '@/lib/tf-live/store';
+import { orderBlockSnapshot, type ObSnapshot } from '@/lib/order-blocks/read';
 
 const hhmmIST = (iso: string) => new Date(new Date(iso).getTime() + 19_800_000).toISOString().slice(11, 16);
 
@@ -177,6 +178,14 @@ export interface SymbolSnapshot {
     /** IST time of the board these come from. */
     boardAtIST: string | null;
   };
+  /**
+   * OUR order-block rule set on the recorded 5-min candles — the same read the /trade-commentary chart draws.
+   * Direction-free: today's LIVE zones (side, price range, fresh or retested, confirmed time) and the last two
+   * breaks of structure (BOS = a close through the latest swing in the same direction as the break before it;
+   * CHoCH = the first break the other way). Context only, not validated against outcomes. Null = no candles
+   * recorded today or the read failed.
+   */
+  orderBlocks?: ObSnapshot | null;
   session?: {
     openRangeHigh: number | null;
     openRangeLow: number | null;
@@ -291,6 +300,8 @@ export async function getSymbolSnapshot(symbolRaw: string): Promise<SymbolSnapsh
       oiUrgency: round(row.oiUrgency, 1),
     },
     tf: await tfRead(symbol, sessionDate),
+    // Best effort: orderBlockSnapshot never throws (null on any failure).
+    orderBlocks: await orderBlockSnapshot(symbol, sessionDate),
     session: {
       openRangeHigh: round(sc.openRangeHigh),
       openRangeLow: round(sc.openRangeLow),

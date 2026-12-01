@@ -2,12 +2,15 @@
  * Order-block READ for one trade direction at one price — what the auto-trader
  * sees per pick and per held position (operator 2026-11-19: "AI considers it").
  * ADVISORY ONLY: no gate reads it, and the prompt says so. Zones come from OUR
- * rule set (engine.ts) over the recorded 5-min EQ candles; only bars completed
- * by `asOfMs` are used, so the read never contains a zone confirmed later.
+ * rule set (engine.ts, default 3/3 swings) over the recorded 5-min EQ candles;
+ * market structure (BOS / CHoCH) comes from structure.ts sessionStructure — the
+ * SAME call the chart makes, under both swing rules. Only bars completed by
+ * `asOfMs` are used, so the read never contains a zone or break confirmed later.
  */
 import { prisma } from '@/lib/db';
 import { FYERS_BUCKET_SEC } from '@/lib/fyers/bucket';
-import { invalidBarReason, OB_ALGORITHM_VERSION, OB_DEFAULT_CONFIG, replayOrderBlocks, type ObBar, type OrderBlock } from './engine';
+import { invalidBarReason, OB_ALGORITHM_VERSION, type ObBar, type OrderBlock } from './engine';
+import { lastTwoBreaks, sessionStructure, type StructureBreak, type StructureBreakRef } from './structure';
 
 const BAR_MS = FYERS_BUCKET_SEC * 1000;
 export const OB_SOURCE = 'fyers_candles — 5-min EQ candles recorded by the Fyers poller';
@@ -64,6 +67,16 @@ export interface ObZoneRef {
   confirmedAt: string;
 }
 
+/** Market structure relative to the trade — the latest break of structure today and the one before it. */
+export interface ObStructureRead {
+  /** Latest break today (null = none yet). BOS = same direction as the break before it; CHoCH = against it. */
+  latest: StructureBreakRef | null;
+  /** The break before `latest` today (null = `latest` is the first, or there is none). */
+  previous: StructureBreakRef | null;
+  /** Latest break's side matches the trade direction (bullish = CE); null when there is no break. */
+  withTrade: boolean | null;
+}
+
 export interface OrderBlockRead {
   algorithmVersion: string;
   /** False = not enough history for ATR yet, so no zone could form. */
@@ -76,6 +89,8 @@ export interface OrderBlockRead {
   insideZone: 'with' | 'against' | null;
   /** Latest of today's with-trade zones broken by a 5-min close (support/resistance gone). */
   brokenWithTrade: { zoneLow: number; zoneHigh: number; at: string } | null;
+  /** Market structure (both swing rules, as the chart draws it). Null = not read (caller passed no breaks). */
+  structure: ObStructureRead | null;
   /** Plain-English summary for the AI (prices only — no derived statistics). */
   read: string;
 }
@@ -84,16 +99,43 @@ const hhmm = (ms: number) => new Date(ms + 19_800_000).toISOString().slice(11, 1
 const rupee = (n: number) => `₹${n.toFixed(2)}`;
 const pct = (n: number) => `${n.toFixed(2)}%`;
 
-/** Pure: summarise today's zones relative to a trade direction and a price. */
+/** Pure: the structure read for a trade direction from today's breaks (time order). */
+export function structureForTrade(breaks: readonly StructureBreak[], direction: 'bullish' | 'bearish'): ObStructureRead {
+  const { latest, previous } = lastTwoBreaks(breaks);
+  return { latest, previous, withTrade: latest ? latest.side === direction : null };
+}
+
+/** Pure: one plain-English sentence — prices and IST times only. */
+export function structureSentence(s: ObStructureRead): string {
+  if (!s.latest) return 'Structure: no break of structure yet today.';
+  const say = (r: StructureBreakRef) => `${r.kind} ${r.side === 'bullish' ? 'up' : 'down'} through ${rupee(r.level)} on the ${r.at} candle`;
+  const before = s.previous ? `; before it ${say(s.previous)}.` : '; no earlier break today.';
+  return `Structure: latest break ${say(s.latest)} (${s.withTrade ? 'with' : 'against'} this trade)${before}`;
+}
+
+/**
+ * Pure: summarise today's zones relative to a trade direction and a price. `breaks` = today's breaks of
+ * structure (sessionStructure); omitted = structure not read (`structure: null`, no sentence).
+ */
 export function summarizeOrderBlocks(
   blocks: readonly OrderBlock[],
   direction: 'bullish' | 'bearish',
   price: number,
-  atrReady: boolean
+  atrReady: boolean,
+  breaks?: readonly StructureBreak[]
 ): OrderBlockRead {
-  const base = { algorithmVersion: OB_ALGORITHM_VERSION, atrReady };
+  const structure = breaks ? structureForTrade(breaks, direction) : null;
+  const withStructure = (text: string) => (structure ? `${text} ${structureSentence(structure)}` : text);
+  const base = { algorithmVersion: OB_ALGORITHM_VERSION, atrReady, structure };
   if (!atrReady) {
-    return { ...base, withTrade: null, against: null, insideZone: null, brokenWithTrade: null, read: 'Not enough 5-min history yet for order blocks.' };
+    return {
+      ...base,
+      withTrade: null,
+      against: null,
+      insideZone: null,
+      brokenWithTrade: null,
+      read: withStructure('Not enough 5-min history yet for order blocks.'),
+    };
   }
   const tradeSide = direction;
   const oppSide = direction === 'bullish' ? 'bearish' : 'bullish';
@@ -150,7 +192,7 @@ export function summarizeOrderBlocks(
     );
   }
   if (parts.length === 0) parts.push('No live order blocks near price today.');
-  return { ...base, withTrade, against, insideZone, brokenWithTrade, read: parts.join(' ') };
+  return { ...base, withTrade, against, insideZone, brokenWithTrade, read: withStructure(parts.join(' ')) };
 }
 
 /** Best-effort DB-backed read for the scanner; null on any failure (advisory, never blocks). */
@@ -165,13 +207,66 @@ export async function orderBlockRead(
   try {
     const { bars } = await loadObBars(symbol, date, asOfMs);
     if (bars.length === 0) return null;
-    const state = replayOrderBlocks(symbol, OB_SOURCE, bars, OB_DEFAULT_CONFIG);
     const dayBars = bars.filter((b) => b.date === date);
     const dayStartMs = dayBars[0]?.startMs ?? Number.POSITIVE_INFINITY;
-    const today = state.blocks.filter((b) => b.confirmedAtMs > dayStartMs);
-    return summarizeOrderBlocks(today, direction, price, (state.atr.at(-1) ?? null) !== null);
+    const { primary, breaks } = sessionStructure(symbol, OB_SOURCE, bars, dayStartMs);
+    const today = primary.blocks.filter((b) => b.confirmedAtMs > dayStartMs);
+    return summarizeOrderBlocks(today, direction, price, (primary.atr.at(-1) ?? null) !== null, breaks);
   } catch (error) {
     console.warn(`[OrderBlocks] read failed for ${symbol}: ${(error as Error).message}`);
+    return null;
+  }
+}
+
+/** Direction-free order-block view for a stock snapshot (AI Analysis v2's get_symbol_snapshot). */
+export interface ObSnapshot {
+  algorithmVersion: string;
+  /** False = not enough history for ATR yet, so no zone could form. */
+  atrReady: boolean;
+  /** HH:MM IST close of the last completed 5-min candle read. */
+  asOfIST: string | null;
+  /** Today's LIVE zones (default 3/3 swing rule), oldest first. */
+  zones: { side: 'bullish' | 'bearish'; zoneLow: number; zoneHigh: number; state: 'confirmed_active' | 'retested'; confirmedAt: string }[];
+  /** The last two breaks of structure today (both swing rules, exactly as the chart draws them). */
+  structure: { latest: StructureBreakRef | null; previous: StructureBreakRef | null };
+}
+
+/** Pure: today's zones + breaks -> the snapshot view. */
+export function snapshotOrderBlocks(
+  blocks: readonly OrderBlock[],
+  breaks: readonly StructureBreak[],
+  atrReady: boolean,
+  lastBarEndMs: number | null
+): ObSnapshot {
+  return {
+    algorithmVersion: OB_ALGORITHM_VERSION,
+    atrReady,
+    asOfIST: lastBarEndMs == null ? null : hhmm(lastBarEndMs),
+    zones: blocks
+      .filter((b) => b.state === 'confirmed_active' || b.state === 'retested')
+      .map((b) => ({
+        side: b.side,
+        zoneLow: b.zoneLow,
+        zoneHigh: b.zoneHigh,
+        state: b.state as 'confirmed_active' | 'retested',
+        confirmedAt: hhmm(b.confirmedAtMs),
+      })),
+    structure: lastTwoBreaks(breaks),
+  };
+}
+
+/** Best-effort DB-backed snapshot view; null on any failure or no bars today (advisory, never throws). */
+export async function orderBlockSnapshot(symbol: string, date: string, asOfMs: number = Date.now()): Promise<ObSnapshot | null> {
+  try {
+    const { bars } = await loadObBars(symbol, date, asOfMs);
+    const dayBars = bars.filter((b) => b.date === date);
+    if (dayBars.length === 0) return null;
+    const dayStartMs = dayBars[0].startMs;
+    const { primary, breaks } = sessionStructure(symbol, OB_SOURCE, bars, dayStartMs);
+    const today = primary.blocks.filter((b) => b.confirmedAtMs > dayStartMs);
+    return snapshotOrderBlocks(today, breaks, (primary.atr.at(-1) ?? null) !== null, dayBars.at(-1)?.endMs ?? null);
+  } catch (error) {
+    console.warn(`[OrderBlocks] snapshot failed for ${symbol}: ${(error as Error).message}`);
     return null;
   }
 }

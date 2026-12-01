@@ -1,5 +1,6 @@
 /**
- * Market structure for the chart: BOS vs CHoCH (operator 2026-12-01, display only — never read by a gate).
+ * Market structure for the chart and the AI reads: BOS vs CHoCH (operator 2026-12-01; display and AI context
+ * only — never read by a gate).
  *
  *   BOS   (break of structure)  — a break in the SAME direction as the previous break: the trend continues.
  *   CHoCH (change of character) — a break AGAINST the previous break's direction: the trend may be turning.
@@ -16,7 +17,19 @@
  * Swings come from the order-block engine (lib/order-blocks/engine.ts): a swing is usable from the close of
  * the bar that confirmed it (`knownAtMs`), so nothing here sees the future. Pure: no I/O.
  */
-import type { ObBar, ObPivot, ObSide } from './engine';
+import { OB_DEFAULT_CONFIG, replayOrderBlocks, type ObBar, type ObConfig, type ObEngineState, type ObPivot, type ObSide } from './engine';
+
+type SwingRule<L extends '3/3' | '3/2'> = { label: L; config: ObConfig };
+
+/**
+ * The two swing rules, ONE definition: the engine default (3/3) and the 3/2 variant door 2 also reads
+ * (ob-door.ts re-exports this as OB_DOOR_RULES). Market structure is read under both, on the chart and in
+ * every AI read (sessionStructure below), so they cannot disagree.
+ */
+export const OB_SWING_RULES: readonly [SwingRule<'3/3'>, SwingRule<'3/2'>] = [
+  { label: '3/3', config: OB_DEFAULT_CONFIG },
+  { label: '3/2', config: { ...OB_DEFAULT_CONFIG, right: 2 } },
+];
 
 /** A close through a swing level, before labelling. Bar indices point into the bars the swings came from. */
 export interface CloseBreak {
@@ -25,8 +38,10 @@ export interface CloseBreak {
   price: number;
   pivotBarIndex: number;
   breakBarIndex: number;
-  /** The breaking candle's close (its endMs). */
+  /** The breaking candle's close (its endMs) — when the break became known. */
   atMs: number;
+  /** The breaking candle's start (its startMs) — the time the chart labels that candle with. */
+  startMs: number;
 }
 
 export interface StructureBreak extends CloseBreak {
@@ -63,12 +78,12 @@ export function closeBreaks(bars: readonly ObBar[], highs: readonly ObPivot[], l
     const sh = latest(highs, knownBy);
     if (sh && prev <= paise(sh.price) && close > paise(sh.price)) {
       spent.add(sh);
-      out.push({ side: 'bullish', price: sh.price, pivotBarIndex: sh.barIndex, breakBarIndex: i, atMs: bars[i].endMs });
+      out.push({ side: 'bullish', price: sh.price, pivotBarIndex: sh.barIndex, breakBarIndex: i, atMs: bars[i].endMs, startMs: bars[i].startMs });
     }
     const sl = latest(lows, knownBy);
     if (sl && prev >= paise(sl.price) && close < paise(sl.price)) {
       spent.add(sl);
-      out.push({ side: 'bearish', price: sl.price, pivotBarIndex: sl.barIndex, breakBarIndex: i, atMs: bars[i].endMs });
+      out.push({ side: 'bearish', price: sl.price, pivotBarIndex: sl.barIndex, breakBarIndex: i, atMs: bars[i].endMs, startMs: bars[i].startMs });
     }
   }
   return out;
@@ -94,4 +109,52 @@ export function structureBreaks(sources: readonly { rule: '3/3' | '3/2'; breaks:
     prev = b.side;
   }
   return out;
+}
+
+export interface SessionStructure {
+  /** Engine replay under the default 3/3 swing rule — the zones every read and the chart's main layer use. */
+  primary: ObEngineState;
+  /** Engine replay under the 3/2 rule (door 2's extra zones, and its swings for structure). */
+  variant: ObEngineState;
+  /** This session's breaks of structure, oldest first. Earlier sessions' breaks are read (they set the trend
+   *  the first label today is judged against) but not returned. */
+  breaks: StructureBreak[];
+}
+
+/**
+ * THE structure read — the chart (/api/order-blocks) and the AI reads (read.ts) both call this, so they can
+ * never disagree. `bars` = warm-up + session bars, COMPLETED by the read time (loadObBars cuts at asOf), so
+ * nothing here sees a bar after it. Breaks are closes through either rule's swings, labelled together in time
+ * order (structureBreaks), and kept only when the breaking candle closed after `dayStartMs`. Pure.
+ */
+export function sessionStructure(symbol: string, source: string, bars: readonly ObBar[], dayStartMs: number): SessionStructure {
+  const [main, alt] = OB_SWING_RULES;
+  const primary = replayOrderBlocks(symbol, source, bars, main.config);
+  const variant = replayOrderBlocks(symbol, source, bars, alt.config);
+  const breaks = structureBreaks([
+    { rule: main.label, breaks: closeBreaks(bars, primary.highs, primary.lows) },
+    { rule: alt.label, breaks: closeBreaks(bars, variant.highs, variant.lows) },
+  ]).filter((b) => b.atMs > dayStartMs);
+  return { primary, variant, breaks };
+}
+
+/** One break as the AIs see it: prices and an IST time only. */
+export interface StructureBreakRef {
+  kind: 'BOS' | 'CHoCH';
+  /** 'bullish' = closed UP through a swing high; 'bearish' = closed DOWN through a swing low. */
+  side: ObSide;
+  /** The swing level closed through. */
+  level: number;
+  /** HH:MM IST of the breaking 5-min candle as the chart labels it (its START); the break is known when it closes. */
+  at: string;
+  rule: '3/3' | '3/2';
+}
+
+const hhmmIst = (ms: number) => new Date(ms + 19_800_000).toISOString().slice(11, 16);
+
+/** Pure: the latest break and the one before it (either may be null), from breaks in time order. */
+export function lastTwoBreaks(breaks: readonly StructureBreak[]): { latest: StructureBreakRef | null; previous: StructureBreakRef | null } {
+  const ref = (b: StructureBreak | undefined): StructureBreakRef | null =>
+    b ? { kind: b.kind, side: b.side, level: b.price, at: hhmmIst(b.startMs), rule: b.rule } : null;
+  return { latest: ref(breaks.at(-1)), previous: ref(breaks.at(-2)) };
 }

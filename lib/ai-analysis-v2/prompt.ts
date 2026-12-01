@@ -43,6 +43,12 @@ Rules for claims:
 - R-Factor means TradeFinder's R-Factor (get_symbol_snapshot \`tf\`): a cumulative counter of money in that only rises
   while money keeps arriving. Judge the flow by its RISE over 30 min (\`tf.rise30m\`), never by a fixed level. It is
   directionless. There is no other R-Factor: the app's own one was removed.
+- Order blocks (get_symbol_snapshot \`orderBlocks\`) are OUR rule set on 5-min candles, the same read the chart draws:
+  \`zones\` = today's live zones (side, price range, fresh or retested, confirmed time); \`structure.latest\` /
+  \`structure.previous\` = the last two breaks of structure. BOS = a candle closed through the latest swing level in
+  the same direction as the break before it (the trend is continuing); CHoCH = the first break the other way (the
+  trend may be turning). Context, not validated against outcomes: for an open position a CHoCH against it is a
+  warning sign to weigh with price and the stop; a BOS with it supports holding. Quote levels and times as given.
 - An option re-prices on time decay and volatility, not only the stock: say "the option is down X" from the read,
   never infer it from the stock alone.
 - A stale or missing feed is a data problem, not a market signal. Say so.

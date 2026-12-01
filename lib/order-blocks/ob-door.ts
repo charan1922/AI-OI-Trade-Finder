@@ -29,9 +29,10 @@
  */
 import { FYERS_BUCKET_SEC } from '@/lib/fyers/bucket';
 import { TARGET_RR } from '@/lib/trade-suggest/config';
-import { OB_DEFAULT_CONFIG, replayOrderBlocks, type ObBar, type ObConfig, type OrderBlock } from './engine';
+import { replayOrderBlocks, type ObBar, type ObConfig, type OrderBlock } from './engine';
 import { loadObBars, OB_SOURCE } from './read';
 import type { RetestWindow } from './retest';
+import { OB_SWING_RULES } from './structure';
 
 const BAR_MS = FYERS_BUCKET_SEC * 1000;
 const IST_MS = 19_800_000;
@@ -43,11 +44,9 @@ const minuteOf = (ms: number) => {
 const rs = (n: number) => `₹${n.toFixed(2)}`;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** The two swing rules door 2 reads, in order of preference. */
-export const OB_DOOR_RULES: readonly { label: '3/3' | '3/2'; config: ObConfig }[] = [
-  { label: '3/3', config: OB_DEFAULT_CONFIG },
-  { label: '3/2', config: { ...OB_DEFAULT_CONFIG, right: 2 } },
-];
+/** The two swing rules door 2 reads, in order of preference — the SAME definition market structure reads
+ *  (structure.ts OB_SWING_RULES), so the chart, the AI reads and door 2 share one 3/3 and one 3/2 rule. */
+export const OB_DOOR_RULES: readonly { label: '3/3' | '3/2'; config: ObConfig }[] = OB_SWING_RULES;
 
 export type ObDoorStatus = 'waiting' | 'triggered' | 'no-confirmation' | 'missed' | 'broken' | 'expired';
 
