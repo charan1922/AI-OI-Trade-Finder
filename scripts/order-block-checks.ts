@@ -14,11 +14,11 @@ import {
   type ObConfig,
   type OrderBlock,
 } from '../lib/order-blocks/engine';
-import { summarizeOrderBlocks } from '../lib/order-blocks/read';
+import { snapshotOrderBlocks, summarizeOrderBlocks } from '../lib/order-blocks/read';
 import { pickRetestZone, retestItem, retestSpotPlan } from '../lib/order-blocks/retest';
 import { DEFAULT_TF_SELECTOR_CONFIG, OB_DOOR_TF_SELECTOR_CONFIG, RETEST_TF_SELECTOR_CONFIG } from '../lib/tf-live/selector';
 import { OB_DOOR_RULES, obDoorForBars, obDoorItem, pickObDoorZone } from '../lib/order-blocks/ob-door';
-import { closeBreaks, structureBreaks, type CloseBreak } from '../lib/order-blocks/structure';
+import { closeBreaks, OB_SWING_RULES, sessionStructure, structureBreaks, type CloseBreak } from '../lib/order-blocks/structure';
 import type { ObPivot } from '../lib/order-blocks/engine';
 import { TARGET_RR } from '../lib/trade-suggest/config';
 
@@ -396,7 +396,7 @@ export function runOrderBlockChecks(check: CheckFn): void {
   const lo = { ...piv('low', 2, 99.8), kind: 'low' as const };
   const down = closeBreaks(barsCB.map((b, k) => (k === 6 ? bar(6, 100, 100.1, 99.5, 99.6) : k > 6 ? bar(k, 99.6, 99.7, 99.4, 99.5) : b)), [], [lo]);
   check('structure: bearish mirror — a close below the swing low is a down-break', down.length === 1 && down[0].side === 'bearish' && down[0].breakBarIndex === 6);
-  const cbk = (i: number, side: 'bullish' | 'bearish'): CloseBreak => ({ side, price: 100 + i, pivotBarIndex: i - 3, breakBarIndex: i, atMs: 1_000 * i });
+  const cbk = (i: number, side: 'bullish' | 'bearish'): CloseBreak => ({ side, price: 100 + i, pivotBarIndex: i - 3, breakBarIndex: i, atMs: 1_000 * i, startMs: 1_000 * i - 500 });
   const seq = structureBreaks([{ rule: '3/3', breaks: [cbk(10, 'bullish'), cbk(20, 'bullish'), cbk(30, 'bearish'), cbk(40, 'bearish'), cbk(50, 'bullish')] }]);
   check(
     'structure: same direction as the previous break = BOS; a break against it = CHoCH (LuxAlgo: trend < 0 ? CHoCH : BOS)',
@@ -426,6 +426,99 @@ export function runOrderBlockChecks(check: CheckFn): void {
       up1015?.side === 'bullish' && upTo[up1015.breakBarIndex].startMs === Date.parse('2026-11-30T10:15:00+05:30'),
       JSON.stringify(today)
     );
+    const shared = sessionStructure('BOSCHLTD', 'fixture', upTo, day1130[0].startMs);
+    check(
+      'structure: sessionStructure (the chart + AI call) = the two rules read together, today only',
+      JSON.stringify(shared.breaks) === JSON.stringify(today) && shared.primary.config === OB_DEFAULT_CONFIG && shared.variant.config.right === 2
+    );
+  }
+  check('structure: door 2 and structure share ONE swing-rule definition', OB_DOOR_RULES === OB_SWING_RULES);
+
+  // ── Structure in the AI read (summarizeOrderBlocks `structure` + its sentence, 2026-12-01) ──
+  {
+    // KFINTECH 2026-11-26 shape: a down-break, then CHoCH up through 977.90 (the 10:35 candle), BOS up through 981.95 (the
+    // 10:45 candle). `t` is the candle's START — the chart's label; it closes 5 minutes later.
+    const ist = (t: string) => Date.parse(`2026-11-26T${t}:00+05:30`);
+    const brk = (side: 'bullish' | 'bearish', price: number, t: string, i: number): CloseBreak => ({
+      side,
+      price,
+      pivotBarIndex: i - 3,
+      breakBarIndex: i,
+      atMs: ist(t) + 5 * 60_000,
+      startMs: ist(t),
+    });
+    const kf = structureBreaks([
+      { rule: '3/3', breaks: [brk('bearish', 970.1, '09:50', 7), brk('bullish', 977.9, '10:35', 16)] },
+      { rule: '3/2', breaks: [brk('bullish', 981.95, '10:45', 18)] },
+    ]);
+    const ceS = summarizeOrderBlocks(live, 'bullish', 985.25, true, kf);
+    check(
+      'ob read structure: with the trade — latest BOS up, the CHoCH before it, exact sentence',
+      ceS.structure?.withTrade === true &&
+        ceS.structure.latest?.kind === 'BOS' &&
+        ceS.structure.latest.level === 981.95 &&
+        ceS.structure.latest.at === '10:45' &&
+        ceS.structure.latest.rule === '3/2' &&
+        ceS.structure.previous?.kind === 'CHoCH' &&
+        ceS.read.endsWith('Structure: latest break BOS up through ₹981.95 on the 10:45 candle (with this trade); before it CHoCH up through ₹977.90 on the 10:35 candle.'),
+      ceS.read
+    );
+    const peS = summarizeOrderBlocks(live, 'bearish', 985.25, true, kf);
+    check(
+      'ob read structure: against the trade — same breaks read for a PE',
+      peS.structure?.withTrade === false && /\(against this trade\)/.test(peS.read),
+      peS.read
+    );
+    const one = summarizeOrderBlocks(live, 'bullish', 985.25, true, kf.slice(0, 1));
+    check(
+      'ob read structure: a single break says there was no earlier one',
+      one.structure?.previous === null &&
+        one.read.endsWith('Structure: latest break BOS down through ₹970.10 on the 09:50 candle (against this trade); no earlier break today.'),
+      one.read
+    );
+    const none = summarizeOrderBlocks(live, 'bullish', 102.8, true, []);
+    check(
+      'ob read structure: no breaks → nulls and says so, claims nothing',
+      none.structure?.latest === null &&
+        none.structure.previous === null &&
+        none.structure.withTrade === null &&
+        none.read.endsWith('Structure: no break of structure yet today.'),
+      none.read
+    );
+    const unread = summarizeOrderBlocks(live, 'bullish', 102.8, true);
+    check('ob read structure: not passed → structure null and no structure sentence', unread.structure === null && !/Structure:/.test(unread.read));
+
+    // No lookahead: the base fixture breaks the 101.5 swing high at bar 21's close. Cut exactly as loadObBars cuts
+    // (only bars with endMs ≤ asOf) — a read at bar 20's close must not see it; at bar 21's close it does.
+    const readAt = (asOf: number) => {
+      const cut = bars.filter((b) => b.endMs <= asOf);
+      const ss = sessionStructure('SYN', 'synthetic', cut, SESSION_START);
+      return summarizeOrderBlocks(ss.primary.blocks, 'bullish', cut[cut.length - 1].close, true, ss.breaks);
+    };
+    const before = readAt(bars[20].endMs);
+    const after = readAt(bars[21].endMs);
+    check('ob read structure: a break after asOf is not seen', before.structure?.latest === null, before.read);
+    check(
+      'ob read structure: the same break is seen once its candle has closed',
+      after.structure?.latest?.side === 'bullish' && after.structure.latest.level === 101.5 && after.structure.latest.at === '11:00', // the candle's START (chart label); it closed at 11:05
+      JSON.stringify(after.structure)
+    );
+
+    // AI Analysis v2 snapshot view: direction-free, live zones only, last two breaks.
+    const snap = snapshotOrderBlocks(live, kf, true, ist('10:50'));
+    check(
+      'ob snapshot: live zones with ranges, last two breaks, as-of time; no direction',
+      snap.zones.length === 1 &&
+        snap.zones[0].zoneLow === 99.8 &&
+        snap.zones[0].zoneHigh === 100.7 &&
+        snap.structure.latest?.level === 981.95 &&
+        snap.structure.previous?.level === 977.9 &&
+        snap.asOfIST === '10:50' &&
+        !('withTrade' in snap.structure),
+      JSON.stringify(snap)
+    );
+    // The base fixture's one zone is closed through at bar 25 → invalidated, so it is not live.
+    check('ob snapshot: an invalidated zone is not listed', snapshotOrderBlocks(s.blocks, [], true, null).zones.length === 0);
   }
 
   // ── Streaming = batch, and replay at t shows nothing confirmed after t ──

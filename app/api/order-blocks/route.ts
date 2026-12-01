@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
 import { isMarketHours, todayIST } from '@/lib/market-data';
-import { OB_ALGORITHM_VERSION, OB_DEFAULT_CONFIG, replayOrderBlocks } from '@/lib/order-blocks/engine';
+import { OB_ALGORITHM_VERSION, OB_DEFAULT_CONFIG } from '@/lib/order-blocks/engine';
 import type { OrderBlocksData, OrderBlocksSummary } from '@/lib/order-blocks/api';
 import { loadObBars, OB_SOURCE, summarizeOrderBlocks } from '@/lib/order-blocks/read';
 import type { ObBosLine } from '@/lib/order-blocks/api';
-import { OB_DOOR_RULES } from '@/lib/order-blocks/ob-door';
-import { closeBreaks, structureBreaks } from '@/lib/order-blocks/structure';
+import { sessionStructure } from '@/lib/order-blocks/structure';
 import type { ObBar, OrderBlock } from '@/lib/order-blocks/engine';
 
 export const dynamic = 'force-dynamic';
@@ -47,23 +46,19 @@ export async function GET(req: Request) {
     const asOfMs = Math.min(parseAsOf(url.searchParams.get('asOf')) ?? nowMs, nowMs);
 
     const { bars, skipped } = await loadObBars(symbol, date, asOfMs);
-    const state = replayOrderBlocks(symbol, OB_SOURCE, bars, OB_DEFAULT_CONFIG);
     const dayBars = bars.filter((b) => b.date === date);
     const dayStartMs = dayBars[0]?.startMs ?? Number.POSITIVE_INFINITY;
+    // ONE call for zones (3/3 + door 2's 3/2) and today's breaks of structure — the same call the AI reads make
+    // (lib/order-blocks/read.ts), so the chart and the AIs cannot disagree.
+    const { primary: state, variant: variantState, breaks } = sessionStructure(symbol, OB_SOURCE, bars, dayStartMs);
     // Today's zones only; yesterday's expired at its session end (session policy).
     const blocks = state.blocks.filter((b) => b.confirmedAtMs > dayStartMs);
     const atrReady = (state.atr.at(-1) ?? null) !== null;
     // Door 2 also reads the 3/2 swing rule (lib/order-blocks/ob-door.ts). Its zones that the default rule did
     // not find (same side + same source candle = the same zone) are returned separately and drawn lighter.
-    const variantRule = OB_DOOR_RULES.find((r) => r.label === '3/2');
-    const variantState = variantRule ? replayOrderBlocks(symbol, OB_SOURCE, bars, variantRule.config) : null;
-    const variantBlocks = variantState
-      ? variantState.blocks.filter(
-          (v) =>
-            v.confirmedAtMs > dayStartMs &&
-            !blocks.some((b) => b.side === v.side && b.originStartMs === v.originStartMs)
-        )
-      : [];
+    const variantBlocks = variantState.blocks.filter(
+      (v) => v.confirmedAtMs > dayStartMs && !blocks.some((b) => b.side === v.side && b.originStartMs === v.originStartMs)
+    );
     // Break lines: swing candle → breakout candle, at the broken level. Indices point into `bars` (warm-up
     // included), so a swing may be yesterday's — clamp its start to today's first bar. Every break of the
     // default structure is drawn and labelled BOS / CHoCH against the previous break (yesterday's count as
@@ -85,11 +80,7 @@ export async function GET(req: Request) {
     // Breaks = plain closes through each rule's swings (structure.ts — the LuxAlgo / smartmoneyconcepts
     // definition, no candle-strength test). A break that also created a drawn zone links to it.
     const drawn = [...blocks, ...variantBlocks];
-    const bos = structureBreaks([
-      { rule: '3/3', breaks: closeBreaks(bars, state.highs, state.lows) },
-      ...(variantState ? [{ rule: '3/2' as const, breaks: closeBreaks(bars, variantState.highs, variantState.lows) }] : []),
-    ])
-      .filter((b) => b.atMs > dayStartMs)
+    const bos = breaks
       .map((b) =>
         line(
           drawn.find((z) => z.confirmedBarIndex === b.breakBarIndex && z.side === b.side)?.id ?? null,
@@ -108,7 +99,7 @@ export async function GET(req: Request) {
         ? {
             price: lastBar.close,
             priceAtMs: lastBar.endMs,
-            ...summarizeOrderBlocks(blocks, dirRaw, lastBar.close, atrReady),
+            ...summarizeOrderBlocks(blocks, dirRaw, lastBar.close, atrReady, breaks),
           }
         : null;
 

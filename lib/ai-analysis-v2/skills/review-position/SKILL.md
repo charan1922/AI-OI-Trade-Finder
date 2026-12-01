@@ -21,16 +21,21 @@ there: do not tighten on a flow worry when `tf.rise30m` is positive.
 1. `read_data` source `auto_trade_today` → the open trade: entry spot, spot stop, target, premium fill, `openedAtIST`,
    mode (paper / approval / live). Quote `openedAtIST`; never convert a time yourself.
 2. `get_symbol_snapshot` for the symbol → live spot, TradeFinder R-Factor (`tf`: now, rank, rise over 30 min), opening range, VWAP side. Supertrend is
-   not used (removed 2026-11-30) — ignore it if the snapshot carries it.
+   not used (removed 2026-11-30) — ignore it if the snapshot carries it. The same read carries `orderBlocks`: today's
+   live order-block zones and the last two breaks of structure (`structure.latest` / `structure.previous`: BOS or
+   CHoCH, up or down, the level closed through and the IST time).
 3. Work out, from those two reads only:
    - R now = (spot − entry) ÷ |entry − stop|, sign by direction (a Put gains when spot falls);
    - distance to the stop in %;
    - is the breakout still intact? A long that broke the opening-range HIGH and is back below it has failed; a short
      that broke the LOW and is back above it has failed;
    - Is TradeFinder's R-Factor still rising (`tf.rise30m` > 0)? Rising = money still arriving. Flat or null = say so.
+   - What does structure say? The latest break the trade's way (up for a Call, down for a Put) — a BOS, or a CHoCH
+     that just turned the trend the trade's way — supports holding. A CHoCH against the trade is a warning sign:
+     weigh it with price and the stop, not alone. Context only (not validated); null `orderBlocks` = say so.
 4. Decide one of:
    - **EXIT** — the breakout failed AND one more thing agrees (TF R-Factor flat over 30 min, no
-     progress since entry). Propose `exit`.
+     progress since entry, a CHoCH against the trade). Propose `exit`.
    - **TIGHTEN** — the trade is working and a real level now sits behind price. Propose `move_stop` (tighten only;
      the gate refuses moves inside the 0.35% noise band).
    - **HOLD** — the idea is intact. Say what would change your mind.
