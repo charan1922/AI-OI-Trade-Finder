@@ -29,6 +29,7 @@ import {
   minuteOfDayIST,
   nowISTClock,
 } from '../config';
+import { entryKindFields, entryProvenanceForPick } from '../entry-kind';
 import { backstopsFromFill, exitTrade, placeEntryOrder, targetRupeesForPosition, type ExecOutcome } from '../execution';
 import { fetchLiveSpot, fetchOptionQuote, fetchOptionQuotes, latestSpot, type OptionQuote } from '../quotes';
 import { backstopStopPct } from '../risk/option-model';
@@ -224,6 +225,8 @@ export async function buildOpenPositionsContext(
         tradeId: trade.id,
         symbol: trade.symbol,
         direction: trade.direction,
+        // How it got in — judge the thesis by THIS (a zone entry fails only on a close beyond its far edge).
+        ...entryKindFields(trade),
         contract: `${trade.strike}${trade.optionType}`,
         strike: trade.strike,
         optionType: trade.optionType,
@@ -624,6 +627,11 @@ export async function executeAutoTradeTool(
       // stretched the stock was. The GATE is the selector's check ⑥; this
       // measurement never blocks — a failure here stores nulls.
       const stretch = await measureEntryStretch(pick.symbol, rt.date, pick.plan.entrySpot, pick.option.optionType);
+      // How the pick qualified (breakout / retest / order-block) + its zone, so position management can judge
+      // the trade by the right thesis. Stored only when the pick proves it; otherwise NULL (unknown), never a
+      // guess — and never a reason to refuse the order.
+      const provenance = entryProvenanceForPick(pick, pick.option.optionType);
+      if (provenance.problem) console.warn(`[AutoTrade] ${pick.symbol}: entry kind not recorded — ${provenance.problem}`);
       const tradeId = await insertTrade({
         date: rt.date,
         symbol: pick.symbol,
@@ -667,6 +675,8 @@ export async function executeAutoTradeTool(
         entryFirstCandleAdr: stretch?.firstCandle ?? null,
         entryFromPrevClosePct: stretch?.fromPrevClosePct ?? null,
         entryFromPrevCloseAdr: stretch?.fromPrevCloseAdr ?? null,
+        entryKind: provenance.entryKind,
+        entryZone: provenance.entryZone,
       });
       if (tradeId == null) {
         const result = {

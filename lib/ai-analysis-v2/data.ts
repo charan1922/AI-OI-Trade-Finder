@@ -25,6 +25,7 @@ import { loadMarketSideways } from '@/lib/tf-live/market-sideways-data';
 import { internalAuthHeaders, internalOrigin } from '@/lib/trade-suggest/candidates';
 import type { NeutralToolDef } from '@/lib/auto-trade/tools/defs';
 import { getCommentary } from '@/lib/ai-commentary/store';
+import { bookFirst } from './book-first';
 
 /** Every read is re-sent on every later model round of the turn (token cost), so v2 keeps reads at 8k chars. */
 const MAX_RESPONSE_CHARS = 8_000;
@@ -412,6 +413,10 @@ export async function readData(args: Args): Promise<{ result: unknown; ok: boole
     const path = dataPath(args);
     if (typeof path !== 'string') return { result: path, ok: false, summary: `${source}: ${path.error}` };
     const data = await getJson(path);
+    if (source === 'auto_trade_today') {
+      // The book first, so open trades (and their entryKind / entryZone) fit the 8k read — see book-first.ts.
+      return { result: trimmed(bookFirst(data)), ok: true, summary: `${source} ${path}` };
+    }
     if (source === 'scan_verdicts') {
       return { result: trimmed(toScanVerdicts(data as Parameters<typeof toScanVerdicts>[0])), ok: true, summary: `${source} ${path}` };
     }

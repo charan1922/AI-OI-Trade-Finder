@@ -13,6 +13,7 @@
 
 import { prisma } from '@/lib/db';
 import { correlationIdForOrder } from './brokers/adapter';
+import { entryKindFromRow, type EntryKind, type EntryZone } from './entry-kind';
 import type {
   AutoDecision,
   AutoOrder,
@@ -22,6 +23,80 @@ import type {
   ToolTraceEntry,
   TradeStatus,
 } from './types';
+
+/** Columns added to auto_trades after it was first created — each one ALTERed in only when missing. */
+const ADDED_TRADE_COLUMNS: readonly string[] = [
+  // Would-have (shadow) figures for failed entries — backfilled from real
+  // candles, display-only (see types.ts AutoTrade).
+  'shadowEntryPremium REAL',
+  'shadowExitPremium REAL',
+  'shadowExitReason TEXT',
+  'shadowPnlRupees REAL',
+  // Quant SHADOW metrics — recorded on real trades to MEASURE the entry/exit
+  // quality the doc calls out (late-chase, giveback, weak sector). Pure
+  // observation: nothing here gates or changes a live entry/exit. Calibrate
+  // thresholds from these on recorded days before any of them becomes a gate.
+  // The entry* metrics are captured at FILL confirmation (applyEntryFill), not
+  // at proposal — so approval-mode trades measure the moment the position
+  // actually opened, not when the AI first proposed it (AT-review 2026-07-20).
+  'entryObservedSpot REAL', // underlying spot at fill from the candle store (NOT a live tick — see age/fresh)
+  'entrySpotAgeMs INTEGER', // how old that candle close was at capture (staleness)
+  'entrySpotBucketTs INTEGER', // 5-min bucket start of the observed spot (audit: confirm it's the current bucket)
+  'entrySpotFresh INTEGER', // 1 if the observed spot passed the STRICT entry-metric age gate; R/chg metrics are null when 0
+  'entryChangePctOpen REAL', // % from the day's open at fill (late-chase signal)
+  'entryProgressR REAL', // PLAN progress: (observedSpot − plannedEntry)/plannedRisk, signed (late-entry detection)
+  'entryRemainingRewardR REAL', // (plannedTarget − observedSpot)/plannedRisk, signed
+  'entryForwardRR REAL', // (storedTarget − observedSpot)/(observedSpot − storedStop): <1 = late chase
+  'entryFreshSlSpot REAL', // stop a rebuild at fill would set (vs stored slSpot → drift)
+  'entryFreshTargetSpot REAL', // target a rebuild at fill would set
+  'entrySectorRank INTEGER', // pick's sector rank by OI-spurt RATE among scanned sectors (1 = most active); proposal-time
+  'entrySectorCount INTEGER', // how many sectors were ranked this scan
+  'entryInitialRiskPoints REAL', // PLANNED risk |plannedEntry − plannedStop| — the plan-progress denominator
+  'entryObservedRiskPoints REAL', // POST-ENTRY risk |observedSpot − plannedStop| — the MFE/MAE denominator (measures from where the position actually opened)
+  'shadowMfeR REAL', // max FAVORABLE excursion in R from the OBSERVED fill (candle high/low, observed risk)
+  'shadowMaeR REAL', // max ADVERSE excursion in R from the OBSERVED fill (candle high/low, observed risk)
+  'approvedMaxRiskPerLotRupees REAL', // per-lot ₹ risk ceiling in force when the order was gated (PR#18 review — the fill-breach check compares against THIS, not the current setting)
+  'approvedEntryAskPremium REAL', // the ASK the gate sized this entry against (PR#18 re-review — pending/placing exposure reserves off this executable price, not the ltp/mid mark)
+  'approvedStopValuePremium REAL', // option value modelled AT the chart stop when the gate approved (2026-10-09 — the fill-breach check measures fill − this)
+  // Stretch at entry vs the stock's normal day (lib/tf-live/stretch.ts) — RECORDED
+  // ONLY, never read by a gate; scripts/measure-stretch.ts reads option P&L by it.
+  'entryRangeUsedAdr REAL', // today's range so far ÷ 10-day average daily range
+  'entryFirstCandleAdr REAL', // 09:15 candle range ÷ average daily range
+  'entryFromPrevClosePct REAL', // move from previous close in the trade direction, %
+  'entryFromPrevCloseAdr REAL', // the same move in normal days — the "not chasing" gate's own metric
+  'nearestListedExpiry TEXT',
+  'expiryRolled INTEGER',
+  'expiryRollReason TEXT',
+  'expiryCalendarDte INTEGER',
+  'masterSyncDate TEXT',
+  // How the trade got in (lib/auto-trade/entry-kind.ts, 2026-12-01): 'breakout' | 'retest' | 'order-block';
+  // NULL = not recorded (rows written before). Typed columns, not JSON, like every other auto_trades field:
+  // SQL can filter/measure them (judging door 2 forward), and a row never holds an unparseable blob.
+  'entryKind TEXT',
+  // The zone of a retest / order-block entry (NULL for a breakout), as the scanner's item had it at entry.
+  'entryZoneSide TEXT', // 'bullish' | 'bearish'
+  'entryZoneLow REAL',
+  'entryZoneHigh REAL',
+  'entryZoneRule TEXT', // '3/3' | '3/2' (door 2); NULL for a retest — its item records no rule
+  'entryZoneConfirmedAt TEXT', // HH:MM IST the zone was confirmed
+  'entryTriggerCandleAt TEXT', // HH:MM IST of door 2's confirming candle / the retest's candle into the zone
+  'entryZoneStopSpot REAL', // the plan's spot stop at entry = the zone's far edge (slSpot may tighten later)
+];
+
+/** Idempotent: ALTERs in every ADDED_TRADE_COLUMNS column auto_trades lacks and returns the names it added
+ *  (empty on a re-run). Exported so scripts/verify-auto-trade-store.ts can prove the re-run is a no-op. */
+export async function addMissingTradeColumns(): Promise<string[]> {
+  const tradeColumns = (await prisma.$queryRawUnsafe(`PRAGMA table_info(auto_trades)`)) as { name: string }[];
+  const existingTradeColumns = new Set(tradeColumns.map((c) => c.name));
+  const added: string[] = [];
+  for (const col of ADDED_TRADE_COLUMNS) {
+    const name = col.split(' ')[0];
+    if (existingTradeColumns.has(name)) continue;
+    await prisma.$executeRawUnsafe(`ALTER TABLE auto_trades ADD COLUMN ${col}`);
+    added.push(name);
+  }
+  return added;
+}
 
 let tablesReady = false;
 
@@ -68,56 +143,7 @@ export async function ensureTables(): Promise<void> {
     )
   `);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_auto_trades_date ON auto_trades(date)`);
-  // Would-have (shadow) figures for failed entries — backfilled from real
-  // candles, display-only (see types.ts AutoTrade).
-  const tradeColumns = (await prisma.$queryRawUnsafe(`PRAGMA table_info(auto_trades)`)) as { name: string }[];
-  const existingTradeColumns = new Set(tradeColumns.map((c) => c.name));
-  for (const col of [
-    'shadowEntryPremium REAL',
-    'shadowExitPremium REAL',
-    'shadowExitReason TEXT',
-    'shadowPnlRupees REAL',
-    // Quant SHADOW metrics — recorded on real trades to MEASURE the entry/exit
-    // quality the doc calls out (late-chase, giveback, weak sector). Pure
-    // observation: nothing here gates or changes a live entry/exit. Calibrate
-    // thresholds from these on recorded days before any of them becomes a gate.
-    // The entry* metrics are captured at FILL confirmation (applyEntryFill), not
-    // at proposal — so approval-mode trades measure the moment the position
-    // actually opened, not when the AI first proposed it (AT-review 2026-07-20).
-    'entryObservedSpot REAL', // underlying spot at fill from the candle store (NOT a live tick — see age/fresh)
-    'entrySpotAgeMs INTEGER', // how old that candle close was at capture (staleness)
-    'entrySpotBucketTs INTEGER', // 5-min bucket start of the observed spot (audit: confirm it's the current bucket)
-    'entrySpotFresh INTEGER', // 1 if the observed spot passed the STRICT entry-metric age gate; R/chg metrics are null when 0
-    'entryChangePctOpen REAL', // % from the day's open at fill (late-chase signal)
-    'entryProgressR REAL', // PLAN progress: (observedSpot − plannedEntry)/plannedRisk, signed (late-entry detection)
-    'entryRemainingRewardR REAL', // (plannedTarget − observedSpot)/plannedRisk, signed
-    'entryForwardRR REAL', // (storedTarget − observedSpot)/(observedSpot − storedStop): <1 = late chase
-    'entryFreshSlSpot REAL', // stop a rebuild at fill would set (vs stored slSpot → drift)
-    'entryFreshTargetSpot REAL', // target a rebuild at fill would set
-    'entrySectorRank INTEGER', // pick's sector rank by OI-spurt RATE among scanned sectors (1 = most active); proposal-time
-    'entrySectorCount INTEGER', // how many sectors were ranked this scan
-    'entryInitialRiskPoints REAL', // PLANNED risk |plannedEntry − plannedStop| — the plan-progress denominator
-    'entryObservedRiskPoints REAL', // POST-ENTRY risk |observedSpot − plannedStop| — the MFE/MAE denominator (measures from where the position actually opened)
-    'shadowMfeR REAL', // max FAVORABLE excursion in R from the OBSERVED fill (candle high/low, observed risk)
-    'shadowMaeR REAL', // max ADVERSE excursion in R from the OBSERVED fill (candle high/low, observed risk)
-    'approvedMaxRiskPerLotRupees REAL', // per-lot ₹ risk ceiling in force when the order was gated (PR#18 review — the fill-breach check compares against THIS, not the current setting)
-    'approvedEntryAskPremium REAL', // the ASK the gate sized this entry against (PR#18 re-review — pending/placing exposure reserves off this executable price, not the ltp/mid mark)
-    'approvedStopValuePremium REAL', // option value modelled AT the chart stop when the gate approved (2026-10-09 — the fill-breach check measures fill − this)
-    // Stretch at entry vs the stock's normal day (lib/tf-live/stretch.ts) — RECORDED
-    // ONLY, never read by a gate; scripts/measure-stretch.ts reads option P&L by it.
-    'entryRangeUsedAdr REAL', // today's range so far ÷ 10-day average daily range
-    'entryFirstCandleAdr REAL', // 09:15 candle range ÷ average daily range
-    'entryFromPrevClosePct REAL', // move from previous close in the trade direction, %
-    'entryFromPrevCloseAdr REAL', // the same move in normal days — the "not chasing" gate's own metric
-    'nearestListedExpiry TEXT',
-    'expiryRolled INTEGER',
-    'expiryRollReason TEXT',
-    'expiryCalendarDte INTEGER',
-    'masterSyncDate TEXT',
-  ]) {
-    if (!existingTradeColumns.has(col.split(' ')[0]))
-      await prisma.$executeRawUnsafe(`ALTER TABLE auto_trades ADD COLUMN ${col}`);
-  }
+  await addMissingTradeColumns();
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS auto_orders (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -276,6 +302,9 @@ export interface NewTrade {
    *  written in the insert so it costs no extra round-trip before placement. */
   entrySectorRank?: number | null;
   entrySectorCount?: number | null;
+  /** How the pick qualified and, for a retest / order-block entry, its zone (entry-kind.ts). Omitted = NULL. */
+  entryKind?: EntryKind | null;
+  entryZone?: EntryZone | null;
   /** Hard capital cap (₹) to enforce ATOMICALLY at insert: the row is only
    *  created if the reserved premium across all risk-bearing rows for the date,
    *  PLUS this row's own ask-based cost, stays within it. Omit to skip the cap
@@ -308,9 +337,12 @@ export async function insertTrade(t: NewTrade): Promise<number | null> {
        masterSyncDate, mode, broker, status, entrySpot, slSpot, targetSpot,
        entryPremium, slPremium, targetPremium, aiReasonEntry,
        approvedMaxRiskPerLotRupees, approvedEntryAskPremium, approvedStopValuePremium, entrySectorRank, entrySectorCount,
-       entryRangeUsedAdr, entryFirstCandleAdr, entryFromPrevClosePct, entryFromPrevCloseAdr, proposedAt, updatedAt
+       entryRangeUsedAdr, entryFirstCandleAdr, entryFromPrevClosePct, entryFromPrevCloseAdr,
+       entryKind, entryZoneSide, entryZoneLow, entryZoneHigh, entryZoneRule, entryZoneConfirmedAt,
+       entryTriggerCandleAt, entryZoneStopSpot, proposedAt, updatedAt
      )
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE NOT EXISTS (
        SELECT 1 FROM auto_trades
         WHERE date = ? AND symbol = ?
@@ -351,6 +383,14 @@ export async function insertTrade(t: NewTrade): Promise<number | null> {
     t.entryFirstCandleAdr ?? null,
     t.entryFromPrevClosePct ?? null,
     t.entryFromPrevCloseAdr ?? null,
+    t.entryKind ?? null,
+    t.entryZone?.side ?? null,
+    t.entryZone?.zoneLow ?? null,
+    t.entryZone?.zoneHigh ?? null,
+    t.entryZone?.rule ?? null,
+    t.entryZone?.zoneConfirmedAt ?? null,
+    t.entryZone?.triggerCandleAt ?? null,
+    t.entryZone?.stopSpot ?? null,
     now,
     now,
     t.date,
@@ -564,9 +604,22 @@ export async function claimApprovalForPlacement(
   return rows.length === 1;
 }
 
-function rowToTrade(r: Record<string, unknown>): AutoTrade {
+function rowToTrade(row: Record<string, unknown>): AutoTrade {
+  // The zone columns are served as ONE `entryZone` object (or null), not as loose fields.
+  const {
+    entryZoneSide: _side,
+    entryZoneLow: _low,
+    entryZoneHigh: _high,
+    entryZoneRule: _rule,
+    entryZoneConfirmedAt: _confirmedAt,
+    entryTriggerCandleAt: _triggerAt,
+    entryZoneStopSpot: _stopSpot,
+    ...r
+  } = row;
+  void [_side, _low, _high, _rule, _confirmedAt, _triggerAt, _stopSpot];
   return {
     ...(r as unknown as AutoTrade),
+    ...entryKindFromRow(row),
     id: Number(r.id),
     strike: Number(r.strike),
     lotSize: Number(r.lotSize),

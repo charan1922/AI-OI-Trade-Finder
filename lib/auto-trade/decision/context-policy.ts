@@ -6,12 +6,18 @@
 
 import type { SuggestResponse, TradeSuggestion } from '@/lib/trade-suggest/types';
 import { tfSelectedSuggestions } from '@/lib/trade-suggest/tf-provenance';
+import type { EntryKind, EntryZone } from '../entry-kind';
 import type { AccountState } from '../types';
 
 export interface DecisionOpenPosition {
   tradeId: number;
   symbol: string;
   direction: 'bullish' | 'bearish';
+  /** How the trade got in (stored on auto_trades). Null = not recorded (opened before entry kinds were stored, v1.82.0) — unknown,
+   *  never a breakout; `entryKindRead` says it in words. `entryZone` = the zone of a retest / order-block entry. */
+  entryKind: EntryKind | null;
+  entryKindRead: string;
+  entryZone: EntryZone | null;
   contract: string;
   strike: number;
   optionType: 'CE' | 'PE';

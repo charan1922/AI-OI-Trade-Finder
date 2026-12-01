@@ -7,6 +7,7 @@ import { getCachedBrokerPnl, type BrokerPnlSnapshot } from '@/lib/auto-trade/bro
 import { getGuardLoopStatus } from '@/lib/auto-trade/guard-loop';
 import { getFyersPnlStreamStatus } from '@/lib/auto-trade/fyers-pnl-stream';
 import { getRiskLatch } from '@/lib/auto-trade/risk/latch';
+import { entryKindFields } from '@/lib/auto-trade/entry-kind';
 import { getAutoTradeSettings, SETTING_DEFS } from '@/lib/auto-trade/settings';
 import { getNumberSetting } from '@/lib/config/feature-toggles';
 import { COMMENTARY_ENTRY_CUTOFF_MIN_DEFAULT } from '@/lib/ai-commentary/generate';
@@ -76,6 +77,8 @@ export async function GET(req: Request) {
     const livePnlByTrade = new Map(pnlStream.trades.map((trade) => [trade.tradeId, trade]));
     const tradesWithOrders = await Promise.all(
       trades.map(async (t) => ({
+        // First, so AI v2's size-capped auto_trade_today read keeps them; NULL reads as "not recorded".
+        ...entryKindFields(t),
         ...t,
         livePnl: livePnlByTrade.get(t.id) ?? null,
         orders: await getOrdersForTrade(t.id),
@@ -117,7 +120,7 @@ export async function GET(req: Request) {
             : { available: false as const, reason: brokerPnl.read.reason, checkedAt: brokerPnl.checkedAt },
       },
       trades: tradesWithOrders,
-      pending,
+      pending: pending.map((t) => ({ ...entryKindFields(t), ...t })),
       decisions,
       riskLatch,
       guardLoop: getGuardLoopStatus(),

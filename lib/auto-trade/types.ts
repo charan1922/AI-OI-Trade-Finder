@@ -8,6 +8,8 @@
  * stop. See engine.ts for the per-cycle flow.
  */
 
+import type { EntryKind, EntryZone } from './entry-kind';
+
 export type TradeMode = 'off' | 'paper' | 'approval' | 'live';
 export type BrokerId = 'fyers' | 'dhan';
 export type AiProvider = 'azure' | 'mimo';
@@ -133,6 +135,11 @@ export interface AutoTrade {
   entryFirstCandleAdr?: number | null;
   entryFromPrevClosePct?: number | null;
   entryFromPrevCloseAdr?: number | null;
+  /** How the pick qualified — 'breakout' | 'retest' | 'order-block' — and, for a retest / order-block entry,
+   *  the zone it was planned off (lib/auto-trade/entry-kind.ts). Null = not recorded (rows written before
+   *  2026-12-01): unknown, never a breakout. Recorded at proposal, never changed afterwards. */
+  entryKind?: EntryKind | null;
+  entryZone?: EntryZone | null;
   /** Actual fills (null until the broker confirms — never fabricated). */
   entryFillPremium: number | null;
   exitFillPremium: number | null;

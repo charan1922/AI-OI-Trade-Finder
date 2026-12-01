@@ -5,6 +5,9 @@
  * Run: pnpm exec tsx scripts/verify-ai-decision-context.ts
  */
 import assert from 'node:assert/strict';
+import { bookFirst } from '@/lib/ai-analysis-v2/book-first';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import OpenAI from 'openai';
 import { commentaryEligibility } from '../lib/ai-commentary/eligibility';
 import { buildOpenPositionPicks, buildPicks } from '../lib/ai-commentary/picks';
@@ -20,6 +23,9 @@ import {
   type EntryConsiderationInput,
 } from '../lib/auto-trade/decision/context-policy';
 import { AUTO_TRADER_MANAGEMENT_SYSTEM, AUTO_TRADER_SYSTEM } from '../lib/auto-trade/decision/system-prompt';
+import { describeEntryKind, entryKindFields, entryProvenanceForPick } from '../lib/auto-trade/entry-kind';
+import type { ObDoorItem } from '../lib/order-blocks/ob-door';
+import { retestSpotPlan, type RetestWatchItem } from '../lib/order-blocks/retest';
 import { runMimoLoopWithClient, type ToolLoopRequest } from '../lib/auto-trade/decision/providers';
 import { AUTO_TRADE_MANAGEMENT_TOOLS, AUTO_TRADE_TOOLS } from '../lib/auto-trade/tools/defs';
 import type { AccountState } from '../lib/auto-trade/types';
@@ -195,6 +201,7 @@ const heldPosition: DecisionOpenPosition = {
   spotPointsFromEntry: null,
   openedAt: '2026-07-24T04:30:00.000Z',
   entryReason: 'scanner entry',
+  ...entryKindFields({ entryKind: 'breakout', entryZone: null }),
 };
 
 check('management tools are the position actions plus read-only TF corroboration', () => {
@@ -315,6 +322,149 @@ check('management prompt is materially smaller and contains no entry workflow', 
   assert.ok(AUTO_TRADER_MANAGEMENT_SYSTEM.length < AUTO_TRADER_SYSTEM.length * 0.6);
   assert.doesNotMatch(AUTO_TRADER_MANAGEMENT_SYSTEM, /THE BAR|TRADE NOW|WATCH|place_entry_order|check_order/);
   assert.match(AUTO_TRADER_MANAGEMENT_SYSTEM, /openPositions array is the ONLY authority/);
+});
+
+// ── Entry kind on held positions (2026-12-01): a zone entry must not be judged as a failed breakout ──
+const obDoorItem: ObDoorItem = {
+  symbol: 'KFINTECH',
+  side: 'CE',
+  rule: '3/2',
+  zoneLow: 965.2,
+  zoneHigh: 968.75,
+  zoneConfirmedAt: '10:15',
+  stopSpot: 965.2,
+  status: 'triggered',
+  confirmedBy: '10:15',
+  ltp: 971.5,
+  call: 'KFINTECH: TRIGGERED',
+};
+const retestItem: RetestWatchItem = {
+  symbol: 'KFINTECH',
+  side: 'CE',
+  zoneLow: 965.2,
+  zoneHigh: 968.75,
+  zoneConfirmedAt: '10:05',
+  stopSpot: 965.2,
+  status: 'triggered',
+  triggeredAt: '10:20',
+  ltp: 967,
+  call: 'KFINTECH: TRIGGERED',
+};
+// The scanner's REAL zone plan builder (engine.ts plans retests and door-2 picks with it): its stop must be the
+// item's far edge, which is what entryProvenanceForPick insists on before recording a zone kind.
+const zonePlan = retestSpotPlan(obDoorItem, 971.5);
+type ProvenancePick = Parameters<typeof entryProvenanceForPick>[0];
+const pickOf = (over: Partial<ProvenancePick>): ProvenancePick => ({
+  symbol: 'KFINTECH',
+  entryKind: 'breakout',
+  retest: null,
+  obDoor: null,
+  plan: zonePlan,
+  ...over,
+});
+
+check('a door-2 pick records order-block with its zone, rule, confirming candle and far-edge stop', () => {
+  const p = entryProvenanceForPick(pickOf({ entryKind: 'order-block', obDoor: obDoorItem }), 'CE');
+  assert.equal(p.entryKind, 'order-block');
+  assert.equal(p.problem, null);
+  assert.deepEqual(p.entryZone, {
+    side: 'bullish',
+    zoneLow: 965.2,
+    zoneHigh: 968.75,
+    rule: '3/2',
+    zoneConfirmedAt: '10:15',
+    triggerCandleAt: '10:15',
+    stopSpot: 965.2,
+  });
+});
+
+check('a retest pick records retest with its zone and trigger candle (no rule: the item has none)', () => {
+  const p = entryProvenanceForPick(pickOf({ entryKind: 'retest', retest: retestItem }), 'CE');
+  assert.equal(p.entryKind, 'retest');
+  assert.equal(p.entryZone?.rule, null);
+  assert.equal(p.entryZone?.triggerCandleAt, '10:20');
+  assert.equal(p.entryZone?.stopSpot, 965.2);
+});
+
+check('a bearish door-2 pick takes the zone HIGH as its far edge', () => {
+  const bear: ObDoorItem = { ...obDoorItem, side: 'PE', stopSpot: 968.75 };
+  const p = entryProvenanceForPick(
+    pickOf({ entryKind: 'order-block', obDoor: bear, plan: retestSpotPlan(bear, 960) }),
+    'PE'
+  );
+  assert.equal(p.entryKind, 'order-block');
+  assert.equal(p.entryZone?.side, 'bearish');
+  assert.equal(p.entryZone?.stopSpot, 968.75);
+});
+
+check('a breakout pick records breakout and no zone', () => {
+  const p = entryProvenanceForPick(pickOf({ plan: { ...zonePlan, slSpot: 960 } }), 'CE');
+  assert.deepEqual(p, { entryKind: 'breakout', entryZone: null, problem: null });
+});
+
+check('a pick that cannot prove its kind stores NULL (unknown), never a guess', () => {
+  const unproven: [string, ProvenancePick, 'CE' | 'PE'][] = [
+    ['no entryKind (pre-2026-11-19 pick)', pickOf({ entryKind: undefined }), 'CE'],
+    ['order-block without its item', pickOf({ entryKind: 'order-block' }), 'CE'],
+    ['retest without its item', pickOf({ entryKind: 'retest' }), 'CE'],
+    ['breakout that carries a zone item', pickOf({ obDoor: obDoorItem }), 'CE'],
+    ['both doors\' items', pickOf({ entryKind: 'order-block', obDoor: obDoorItem, retest: retestItem }), 'CE'],
+    ['item for another symbol', pickOf({ entryKind: 'order-block', obDoor: { ...obDoorItem, symbol: 'OTHER' } }), 'CE'],
+    ['item side ≠ the contract', pickOf({ entryKind: 'order-block', obDoor: obDoorItem }), 'PE'],
+    ['item not triggered', pickOf({ entryKind: 'order-block', obDoor: { ...obDoorItem, status: 'missed' } }), 'CE'],
+    ['plan stop is not the zone edge', pickOf({ entryKind: 'order-block', obDoor: obDoorItem, plan: { ...zonePlan, slSpot: 960 } }), 'CE'],
+  ];
+  for (const [why, pick, side] of unproven) {
+    const p = entryProvenanceForPick(pick, side);
+    assert.equal(p.entryKind, null, why);
+    assert.equal(p.entryZone, null, why);
+    assert.ok(p.problem, why);
+  }
+});
+
+check('held positions carry entryKind + zone, and NULL reads as not recorded — never a breakout', () => {
+  const zone = entryProvenanceForPick(pickOf({ entryKind: 'order-block', obDoor: obDoorItem }), 'CE').entryZone;
+  const held: DecisionOpenPosition[] = [
+    { ...heldPosition, tradeId: 31, symbol: 'KFINTECH', ...entryKindFields({ entryKind: 'order-block', entryZone: zone }) },
+    { ...heldPosition, tradeId: 32, symbol: 'OLDONE', ...entryKindFields({ entryKind: null, entryZone: null }) },
+  ];
+  const context = composeDecisionContext({ accountState, openPositions: held, scan, entryEnabled: false });
+  const [ob, old] = context.openPositions;
+  assert.equal(ob.entryKind, 'order-block');
+  assert.deepEqual(ob.entryZone, zone);
+  assert.match(ob.entryKindRead, /Order-block entry \(door 2\): bullish zone ₹965\.20–₹968\.75 \(3\/2 rule\)/);
+  assert.equal(old.entryKind, null);
+  assert.equal(old.entryZone, null);
+  assert.match(old.entryKindRead, /not recorded/);
+  assert.doesNotMatch(old.entryKindRead, /^Breakout/);
+  assert.match(describeEntryKind({}), /not recorded/);
+});
+
+check('the real paths carry the kind: scanner stamps it, the entry tool stores it, held positions read it back', () => {
+  const engineSrc = readFileSync('lib/trade-suggest/engine.ts', 'utf8');
+  const executeSrc = readFileSync('lib/auto-trade/tools/execute.ts', 'utf8');
+  // Scanner: a zone pick is planned off its item (stop = far edge) and stamped with the matching kind.
+  assert.ok(engineSrc.includes('? retestSpotPlan(retest, ltp)') && engineSrc.includes('? retestSpotPlan(obDoor, ltp)'));
+  assert.ok(engineSrc.includes("entryKind: retest ? 'retest' : obDoor ? 'order-block' : 'breakout',"));
+  // place_entry_order (the ONE insertTrade caller; approval re-uses the row) stores what the pick proves.
+  const callers = ['lib', 'app']
+    .flatMap((dir) => readdirSync(dir, { recursive: true, encoding: 'utf8' }).map((f) => join(dir, f)))
+    .filter((f) => /\.tsx?$/.test(f) && readFileSync(f, 'utf8').includes('insertTrade('))
+    .map((f) => f.replace(/\\/g, '/'))
+    .sort();
+  assert.deepEqual(callers, ['lib/auto-trade/store.ts', 'lib/auto-trade/tools/execute.ts']);
+  assert.ok(executeSrc.includes('entryProvenanceForPick(pick, pick.option.optionType)'));
+  assert.ok(executeSrc.includes('entryKind: provenance.entryKind,') && executeSrc.includes('entryZone: provenance.entryZone,'));
+  // Held positions (context + get_open_positions) carry it back from the row.
+  assert.ok(executeSrc.includes('...entryKindFields(trade),'));
+});
+
+check('both trader prompts judge a held zone entry by its far edge, not the opening range', () => {
+  for (const prompt of [AUTO_TRADER_SYSTEM, AUTO_TRADER_MANAGEMENT_SYSTEM]) {
+    assert.match(prompt, /"order-block" or "retest": the thesis is the ZONE/);
+    assert.match(prompt, /is NOT a failure for these trades and never counts toward an exit/);
+    assert.match(prompt, /null: the kind was not recorded/);
+  }
 });
 
 const entryInput = {
@@ -581,6 +731,33 @@ await checkAsync('MiMo forced-final HTTP request also disables thinking', async 
   const forcedFinal = payloads.at(-1);
   assert.ok(forcedFinal && !Object.hasOwn(forcedFinal, 'tools'));
   assert.equal((forcedFinal?.thinking as { type?: string })?.type, 'disabled');
+});
+
+// ── AI v2 auto_trade_today: the book first so open trades fit the 8k read (prod measured 2026-12-01) ──
+check('v2 auto_trade_today: trades come first, settingDefs dropped, decisions last, nothing else lost', () => {
+  const trade = { symbol: 'KFINTECH', entryKind: 'order-block', entryZone: { zoneLow: 965.25, zoneHigh: 969.2 } };
+  const raw: Record<string, unknown> = {
+    success: true,
+    date: '2026-12-01',
+    nowIST: '10:30',
+    settings: { mode: 'paper' },
+    settingDefs: Array.from({ length: 40 }, (_, i) => ({ key: `k${i}`, help: 'x'.repeat(100) })),
+    trades: [trade],
+    pending: [],
+    today: { pnl: 0 },
+    decisions: [{ at: '10:25' }],
+    riskLatch: null,
+  };
+  const out = bookFirst(raw) as Record<string, unknown>;
+  const keys = Object.keys(out);
+  assert.deepEqual(keys.slice(0, 5), ['date', 'nowIST', 'trades', 'pending', 'today']);
+  assert.equal(keys.at(-1), 'decisions');
+  assert.ok(!('settingDefs' in out));
+  for (const k of Object.keys(raw)) if (k !== 'settingDefs') assert.deepEqual(out[k], raw[k], k);
+  const text = JSON.stringify(out);
+  assert.ok(text.indexOf('"trades"') < 80 && text.indexOf('order-block') < 200);
+  assert.equal(bookFirst(null), null);
+  assert.deepEqual(bookFirst([1]), [1]);
 });
 
 if (process.exitCode === 1) {
