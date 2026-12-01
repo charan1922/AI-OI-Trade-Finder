@@ -26,7 +26,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ObDirection, OrderBlocksData, OrderBlocksQuery } from '@/lib/order-blocks/api';
 import type { ObState } from '@/lib/order-blocks/engine';
 import { cn } from '@/lib/utils';
-import { fmtIstTime, fromChartTimeSec, parseIstOrIso, rupee, toChartTimeSec } from './format';
+import { fmtIstTime, fromChartTimeSec, parseIstOrIso, rupee, toChartTimeSec, zoneRange } from './format';
 import { useOrderBlocks } from './use-order-blocks';
 import { OrderBlockZonesPrimitive } from './zones-primitive';
 
@@ -137,7 +137,8 @@ export function OrderBlockChartView({
           position: bull ? 'belowBar' : 'aboveBar',
           shape: bull ? 'arrowUp' : 'arrowDown',
           color: bull ? '#10b981' : '#ef4444',
-          text: variant ? 'OB 3/2' : 'OB',
+          // The zone's range in the label, so it reads without zooming (a ₹150 box on a ₹6,000 day is a few pixels tall).
+          text: `${variant ? 'OB 3/2' : 'OB'} ${zoneRange(ob.zoneLow, ob.zoneHigh)}`,
         } as SeriesMarker<Time>;
       })
       .filter((m): m is SeriesMarker<Time> => m !== null)
@@ -221,7 +222,7 @@ export function OrderBlockChartView({
           Green/red boxes are <b>order-block zones from our documented rule set</b> — the last opposite candle before a strong
           5-min close through a confirmed swing level. They are inferred price areas, <b>not institutional orders</b> and not a
           trade signal; each appears only after its ▲/▼ OB candle closed. Faded dashed = invalidated or expired. Lighter
-          dashed boxes tagged <b>3/2</b> are zones only the order-block entry&apos;s second swing rule finds (a top/bottom
+          dashed boxes (marked <b>OB 3/2</b>) are zones only the order-block entry&apos;s second swing rule finds (a top/bottom
           confirmed by 2 candles after it instead of 3). The dashed <b>BOS</b> line is a break of structure: a 5-min candle
           closed through the latest swing level, in the same direction as the break before it. <b>CHoCH</b> (change of
           character) is the first break the other way — the trend may be turning.

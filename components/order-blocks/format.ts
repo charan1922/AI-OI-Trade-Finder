@@ -16,6 +16,12 @@ export const fmtIstTime = (ms: number): string =>
 /** "YYYY-MM-DD HH:MM:SS" (IST, as commentary rows store it) or ISO → epoch ms; NaN if unparseable. */
 export const parseIstOrIso = (raw: string): number => Date.parse(raw.includes('T') ? raw : `${raw.replace(' ', 'T')}+05:30`);
 
+/** A zone's price range for a chart label, e.g. "50,720–50,870" or "5,096.5–5,101.6" (Indian grouping, no ₹). */
+export const zoneRange = (low: number, high: number): string => {
+  const f = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  return `${f(low)}–${f(high)}`;
+};
+
 /** ₹ with Indian digit grouping and exactly two decimals. */
 export const rupee = (n: number): string =>
   `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
