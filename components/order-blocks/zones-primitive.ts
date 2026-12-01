@@ -4,8 +4,8 @@
  * BREAK OF STRUCTURE behind each zone: a dashed line at the broken swing level from the swing candle to
  * the breakout candle, labelled "BOS" (same direction as the previous break) or "CHoCH" (the first break
  * the other way — the trend may be turning). Zones found ONLY by door 2's 3/2 swing rule are drawn lighter with
- * a dashed outline and a "3/2" tag. Uses the library's official plug-in API (ISeriesPrimitive), so
- * everything pans and zooms with the candles.
+ * a dashed outline (the chart marks them "OB 3/2"). Labels sit on a top layer so a candle never hides them.
+ * Uses the library's official plug-in API (ISeriesPrimitive), so everything pans and zooms with the candles.
  */
 import type { ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter, SeriesType, Time } from 'lightweight-charts';
 import type { ObBosLine } from '@/lib/order-blocks/api';
@@ -37,59 +37,57 @@ export class OrderBlockZonesPrimitive implements ISeriesPrimitive<Time> {
     this.series = null;
   }
 
+  /** Pixel geometry shared by both layers, or null while the chart is not attached / has no bars. */
+  private geometry() {
+    const chart = this.chart;
+    const series = this.series;
+    if (!chart || !series || this.bars.length === 0) return null;
+    const ts = chart.timeScale();
+    // Half a bar's width, so a rectangle covers its first and last candle completely.
+    const x0 = ts.timeToCoordinate(toChartTimeSec(this.bars[0].startMs) as Time);
+    const x1 = this.bars.length > 1 ? ts.timeToCoordinate(toChartTimeSec(this.bars[1].startMs) as Time) : null;
+    const half = x0 !== null && x1 !== null ? Math.abs(x1 - x0) / 2 : 3;
+    const x = (ms: number) => ts.timeToCoordinate(toChartTimeSec(ms) as Time);
+    return { series, half, x, lastBar: this.bars[this.bars.length - 1] };
+  }
+
   paneViews() {
+    type Target = { useMediaCoordinateSpace: (f: (s: { context: CanvasRenderingContext2D }) => void) => void };
     return [
+      // Layer 1, UNDER the candles: zones and the break-of-structure lines.
       {
         zOrder: () => 'bottom' as const,
         renderer: () => ({
-          draw: (target: { useMediaCoordinateSpace: (f: (s: { context: CanvasRenderingContext2D }) => void) => void }) => {
-            const chart = this.chart;
-            const series = this.series;
-            if (!chart || !series || this.bars.length === 0) return;
-            const ts = chart.timeScale();
-            const lastBar = this.bars[this.bars.length - 1];
-            // Half a bar's width, so a rectangle covers its first and last candle completely.
-            const x0 = ts.timeToCoordinate(toChartTimeSec(this.bars[0].startMs) as Time);
-            const x1 = this.bars.length > 1 ? ts.timeToCoordinate(toChartTimeSec(this.bars[1].startMs) as Time) : null;
-            const half = x0 !== null && x1 !== null ? Math.abs(x1 - x0) / 2 : 3;
+          draw: (target: Target) => {
+            const g = this.geometry();
+            if (!g) return;
+            const { series, half, x, lastBar } = g;
             target.useMediaCoordinateSpace(({ context }) => {
               const drawZone = (ob: OrderBlock, variant: boolean) => {
                 const endMs = ob.invalidatedAtMs ?? ob.expiredAtMs ?? lastBar.endMs;
                 const endBar = [...this.bars].reverse().find((b) => b.endMs <= endMs) ?? lastBar;
-                const left = ts.timeToCoordinate(toChartTimeSec(ob.originStartMs) as Time);
-                const right = ts.timeToCoordinate(toChartTimeSec(endBar.startMs) as Time);
+                const left = x(ob.originStartMs);
+                const right = x(endBar.startMs);
                 const top = series.priceToCoordinate(ob.zoneHigh);
                 const bottom = series.priceToCoordinate(ob.zoneLow);
                 if (left === null || right === null || top === null || bottom === null) return;
                 const dead = ob.state === 'invalidated' || ob.state === 'expired';
                 const rgb = ob.side === 'bullish' ? BULL_RGB : BEAR_RGB;
-                const fill = dead ? 0.07 : variant ? 0.1 : 0.2;
-                const edge = dead ? 0.35 : variant ? 0.6 : 0.85;
-                context.fillStyle = `rgba(${rgb},${fill})`;
-                context.strokeStyle = `rgba(${rgb},${edge})`;
+                context.fillStyle = `rgba(${rgb},${dead ? 0.07 : variant ? 0.1 : 0.2})`;
+                context.strokeStyle = `rgba(${rgb},${dead ? 0.35 : variant ? 0.6 : 0.85})`;
                 context.lineWidth = 1;
                 context.setLineDash(dead || variant ? [4, 3] : []);
-                const x = left - half;
-                const w = right + half - x;
-                const y = Math.min(top, bottom);
-                const h = Math.max(1, Math.abs(bottom - top));
-                context.fillRect(x, y, w, h);
-                context.strokeRect(x, y, w, h);
+                const bx = left - half;
+                const by = Math.min(top, bottom);
+                context.fillRect(bx, by, right + half - bx, Math.max(1, Math.abs(bottom - top)));
+                context.strokeRect(bx, by, right + half - bx, Math.max(1, Math.abs(bottom - top)));
                 context.setLineDash([]);
-                if (variant) {
-                  context.fillStyle = `rgba(${rgb},0.9)`;
-                  context.font = '9px sans-serif';
-                  context.textBaseline = 'bottom';
-                  context.fillText('3/2', x + 2, y - 1);
-                }
               };
               for (const ob of this.blocks) drawZone(ob, false);
               for (const ob of this.variantBlocks) drawZone(ob, true);
-
-              // BOS: the swing level the breakout candle closed through.
               for (const line of this.bos) {
-                const from = ts.timeToCoordinate(toChartTimeSec(line.fromMs) as Time);
-                const to = ts.timeToCoordinate(toChartTimeSec(line.toMs) as Time);
+                const from = x(line.fromMs);
+                const to = x(line.toMs);
                 const y = series.priceToCoordinate(line.price);
                 if (from === null || to === null || y === null) continue;
                 const rgb = line.side === 'bullish' ? BULL_RGB : BEAR_RGB;
@@ -101,12 +99,38 @@ export class OrderBlockZonesPrimitive implements ISeriesPrimitive<Time> {
                 context.lineTo(to + half, y);
                 context.stroke();
                 context.setLineDash([]);
-                context.fillStyle = `rgba(${rgb},0.95)`;
-                context.font = 'bold 9px sans-serif';
-                context.textBaseline = line.side === 'bullish' ? 'bottom' : 'top';
+              }
+            });
+          },
+        }),
+      },
+      // Layer 2, OVER the candles: the BOS / CHoCH labels, centred on their line (as LuxAlgo places them) on a
+      // small dark pill so a candle never hides them.
+      {
+        zOrder: () => 'top' as const,
+        renderer: () => ({
+          draw: (target: Target) => {
+            const g = this.geometry();
+            if (!g) return;
+            const { series, half, x } = g;
+            target.useMediaCoordinateSpace(({ context }) => {
+              context.font = 'bold 9px sans-serif';
+              context.textBaseline = 'middle';
+              for (const line of this.bos) {
+                const from = x(line.fromMs);
+                const to = x(line.toMs);
+                const y = series.priceToCoordinate(line.price);
+                if (from === null || to === null || y === null) continue;
                 const label = line.rule === '3/2' ? `${line.kind} 3/2` : line.kind;
-                const tw = context.measureText(label).width;
-                context.fillText(label, Math.max(from, to + half - tw), line.side === 'bullish' ? y - 2 : y + 2);
+                const w = context.measureText(label).width + 6;
+                const h = 12;
+                const cx = (from + to + half) / 2;
+                // Above the line for an up-break, below it for a down-break — the side the price came from is clear.
+                const cy = line.side === 'bullish' ? y - h / 2 - 2 : y + h / 2 + 2;
+                context.fillStyle = 'rgba(15,23,42,0.78)';
+                context.fillRect(cx - w / 2, cy - h / 2, w, h);
+                context.fillStyle = line.side === 'bullish' ? '#34d399' : '#f87171';
+                context.fillText(label, cx - w / 2 + 3, cy + 0.5);
               }
             });
           },
