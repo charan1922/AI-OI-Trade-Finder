@@ -22,20 +22,25 @@ export interface GateStrip {
   notChasing: Gate;
   /** In /live's visible F&O OI Build-up or Most Active list (operator rule 2026-10-12). */
   inNseList: Gate;
-  /** ⑧ The move has started and is not reversing — not 'quiet', not 'fading' (2026-10-29). */
+  /** The move has started and is not reversing — not 'quiet', not 'fading' (2026-10-29). */
   fresh: Gate;
 }
 
-/** The selector's own order. */
+/**
+ * Display order of the checks — the card's dot numbers (position + 1), the "needs:" line (first unmet, left to
+ * right) and the checks list the AIs read. Grouped (operator 2026-12-07): ①–④ the direct data FLAGS (our ORB,
+ * TF beacon, options pool, in the OI / Most Active list), then ⑤–⑨ the MOVEMENT checks. Display only: which
+ * names pass is decided by selectTfCandidates, whatever the order here (all-green ⇔ picked is order-free).
+ */
 export const GATE_ORDER = [
-  'climbing',
-  'moving',
   'orb',
   'beacon',
   'pool',
+  'inNseList',
+  'climbing',
+  'moving',
   'notExtended',
   'notChasing',
-  'inNseList',
   'fresh',
 ] as const;
 
