@@ -194,6 +194,7 @@ async function main(): Promise<void> {
     candleLatestBucketTs: 1_000_000_000,
     candleRequiredBucketTs: 1_000_000_000, // latest == required → fresh
     candleFresh: true,
+    fromPrevClosePct: 1,
   };
   check('gates: clean entry allowed', checkEntryGates(base).allow);
   runExpiryPolicyChecks(check);

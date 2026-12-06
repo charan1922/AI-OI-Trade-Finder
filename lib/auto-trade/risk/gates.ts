@@ -13,6 +13,7 @@ import {
   ENTRY_START_MIN,
   istMinuteLabel,
   MAX_ENTRY_SLIPPAGE_PCT,
+  MAX_MOVE_FROM_PREV_CLOSE_PCT,
   MAX_RISK_PER_LOT_FALLBACK,
   ORDER_ENTRY_MAX_SPREAD_PCT,
   OPTION_STOP_PCT_FALLBACK,
@@ -100,6 +101,10 @@ export interface EntryGateInput {
   candleRequiredBucketTs: number;
   /** Derived: candleLatestBucketTs >= candleRequiredBucketTs (fail-closed false when missing). */
   candleFresh: boolean;
+  /** How far the stock has ALREADY moved from yesterday's official close in the trade's direction, %, at
+   *  the live spot (lib/tf-live/stretch.ts measureStretch: up for a CE, down for a PE; negative = moved
+   *  against). REQUIRED so no entry path can forget it; null = cannot verify → the entry fails closed. */
+  fromPrevClosePct: number | null;
 }
 
 export function checkEntryGates(x: EntryGateInput): GateVerdict {
@@ -284,6 +289,14 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     reasons.push(`option spread ${x.spreadPct.toFixed(1)}% exceeds max ${maxSpread}% — too illiquid`);
   }
   if (!x.hasSlSpot) reasons.push('scanner plan has no spot stop-loss — unmanaged entries are not allowed');
+  // Already moved too far (operator 2026-12-06): from YESTERDAY'S close, in the trade's direction.
+  if (x.fromPrevClosePct == null || !Number.isFinite(x.fromPrevClosePct)) {
+    reasons.push("move from yesterday's close cannot be measured (no official previous close or live spot) — failing closed");
+  } else if (x.fromPrevClosePct >= MAX_MOVE_FROM_PREV_CLOSE_PCT) {
+    reasons.push(
+      `already moved ${x.fromPrevClosePct.toFixed(2)}% from yesterday's close the trade's way (limit ${MAX_MOVE_FROM_PREV_CLOSE_PCT}%) — no entry`
+    );
+  }
   // Stale-candle entry block (plan §25). The scanner's setup/stop/target are
   // built from the latest completed 5-min EQ candle; entering on an outdated one
   // means acting on a stale picture. NEW ENTRIES ONLY — exits, guards, stop
