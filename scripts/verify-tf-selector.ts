@@ -21,6 +21,7 @@ import {
   DEFAULT_TF_SELECTOR_CONFIG,
   describeRejections,
   selectTfCandidates,
+  tfMoveFreshness,
   type TfSymbolContext,
 } from '@/lib/tf-live/selector';
 import {
@@ -33,6 +34,7 @@ import {
   type TfRunnerAt,
 } from '@/lib/tf-live/race';
 import { sinceEntryFromBars } from '@/lib/tf-live/context';
+import { moveSince945 } from '@/lib/trade-suggest/move-since-945';
 import { deriveSessionContext } from '@/lib/signals/session-context';
 import {
   allPass,
@@ -1040,6 +1042,36 @@ function main(): void {
       /const tradeable = verdictsLive && !sidewaysBlocks && picked\.has/.test(raceSrc) &&
         /loadMarketSideways\(date, nowMin\)/.test(raceSrc) &&
         /loadMarketSideways\(date, nowMin\)/.test(engineSrc)
+    );
+  }
+
+  // ── The AI's "moved since 09:45" note = the selector's own check ⑧ (moveSince945, 2026-12-07) ──
+  {
+    // KALYANKJIL 2026-12-03 real 5-min opens: 09:15 707.05, 09:45 695.10; our PE entered 10:05 at 687.10.
+    const ts = (hhmm: string) => Date.parse(`2026-12-03T${hhmm}:00+05:30`) / 1000;
+    const kBars = [
+      { bucketTs: ts('09:15'), open: 707.05 },
+      { bucketTs: ts('09:40'), open: 701.4 },
+      { bucketTs: ts('09:45'), open: 695.1 },
+      { bucketTs: ts('10:00'), open: 688.25 },
+    ];
+    const m = moveSince945(kBars, 687.1, 'PE');
+    check(
+      'since-09:45 note: KALYANKJIL 2026-12-03 reads FRESH (−1.15% from the 09:45 candle), not the old "quiet −0.29%"',
+      m.moveFreshness.profile === 'fresh' && m.sinceEntryPct != null && Math.abs(m.sinceEntryPct + 1.15) < 0.01,
+      JSON.stringify(m)
+    );
+    check(
+      'since-09:45 note: same profile as the selector gate for the same bars and price',
+      m.moveFreshness.profile === tfMoveFreshness({ sinceEntryPct: sinceEntryFromBars(kBars, 687.1, 'PE'), dayMovePct: 2.82 }).profile
+    );
+    const eng = readFileSync('lib/trade-suggest/engine.ts', 'utf8');
+    check(
+      'since-09:45 note: the engine never reads the recorded quote row for freshness again',
+      !/\brow\??\.sinceEntryPct/.test(eng) &&
+        !/\br\.sinceEntryPct/.test(eng) &&
+        !/classifyMoveFreshness\(/.test(eng) &&
+        (eng.match(/moveSince945\(/g) ?? []).length === 2
     );
   }
 
