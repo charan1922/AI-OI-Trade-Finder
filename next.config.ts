@@ -21,6 +21,9 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: projectRoot,
   },
+  experimental: {
+    agentUpgrade: "security",
+  },
   // The Docker image build sets NEXT_SKIP_BUILD_TYPECHECK=1: CI's validate job
   // already ran `pnpm typecheck` (next typegen + tsc, so route types included)
   // and `promote` only publishes after validate passes. Re-checking inside

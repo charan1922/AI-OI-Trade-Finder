@@ -135,6 +135,43 @@ export const MAX_TOOL_STEPS = 10;
  */
 export const FAST_GUARD_TICK_MS = 15_000;
 
+/**
+ * Trend-flip exit (operator 2026-12-06: "Ok u can build"). The position guard exits an open trade once a
+ * 5-min candle CLOSES through the most recent swing against it — a CE on a close below the last swing low,
+ * a PE on a close above the last swing high (the chart's BOS/CHoCH, lib/order-blocks/structure.ts) — after
+ * entry. Measured on the 13 closed trades 2026-11-26..12-04 (exit at the option's open on the next bar):
+ * only 3 change, all losers made smaller (ADANIGREEN −₹4,800 → −₹2,760, KALYANKJIL −₹6,413 → −₹4,050,
+ * UNOMINDA −₹5,225 → −₹2,612); n=13 is small. false = the guard never checks it.
+ */
+export const EXIT_ON_STRUCTURE_FLIP = true;
+
+/**
+ * No entry once the stock has already moved this far from YESTERDAY'S CLOSE in the trade's direction
+ * (operator 2026-12-06: "consider only yesterday … 3.85% and above no entry, no trade"). Yesterday's close is the
+ * same base TradeFinder's % change uses (verified 2026-12-01: ADANIGREEN 1209.50 vs 1274.80 = −5.12%, its param_2).
+ * Applies to every entry EXCEPT a proven order-block entry (operator: "except for order block" — it buys a
+ * pullback, not the run), on the AI path and human approval alike, via risk/gates.ts.
+ * On the 13 closed trades 2026-11-26..12-04 it blocks 5 (KFINTECH, BDL, ADANIGREEN, MAZDOCK, UNOMINDA:
+ * −₹11,129 together) and no winner (HAL 3.2%, FORCEMOT 3.1%, AXISBANK 2.3% pass). n=13 is small.
+ */
+export const MAX_MOVE_FROM_PREV_CLOSE_PCT = 3.85;
+
+/** How often the guard re-reads structure for an open trade (a recorded candle lands ~10s after its close). */
+export const STRUCTURE_FLIP_READ_MS = 30_000;
+
+/**
+ * ONE description of the guard's automatic exits for every AI prompt — the auto-trader
+ * (decision/system-prompt.ts), AI Analysis v2 (lib/ai-analysis-v2/prompt.ts) and the v1 chat
+ * (app/api/trade-commentary/chat/route.ts) — so they can never disagree with the code or with each other.
+ * It follows EXIT_ON_STRUCTURE_FLIP: switch the exit off and every prompt stops claiming it.
+ */
+export const GUARD_EXITS_FOR_AI =
+  "The trader's code guard exits an open trade by itself at the premium stop, the spot stop, the target and the forced square-off" +
+  (EXIT_ON_STRUCTURE_FLIP
+    ? ', and on a trend flip: a completed 5-min close through the last swing against the trade after entry (a Call below the last swing low, a Put above the last swing high — BOS/CHoCH against)'
+    : '') +
+  ". Nobody needs to propose these exits, and never argue to hold through one. Asked why a trade closed, read its exitReason — never guess.";
+
 /** place_entry_order demands a check_order ALLOW for the SAME symbol within
  *  this window (AT-006: the check-then-place workflow is code-enforced, not
  *  prompt-enforced). Placement still re-runs every gate regardless. */

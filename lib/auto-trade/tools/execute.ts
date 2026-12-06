@@ -284,6 +284,10 @@ async function buildGateInput(
   const requiredBucketTs = requiredCompletedBucket(Date.now());
   const bucketStatus = await getEqBucketStatus(pick.symbol, rt.date, requiredBucketTs);
   const freshness = evaluateFreshness(bucketStatus, requiredBucketTs);
+  // How far the stock has already moved from yesterday's close the trade's way, at the LIVE spot — the
+  // MAX_MOVE_FROM_PREV_CLOSE_PCT no-entry gate. Null (no official close / no spot) fails the gate closed.
+  const optType = pick.option?.optionType ?? null;
+  const moved = optType != null ? await measureEntryStretch(pick.symbol, rt.date, liveSpot, optType) : null;
   const freshPremium = fresh?.ltp ?? null;
   const askPrice = fresh?.ask ?? null;
   const slippagePct =
@@ -336,6 +340,10 @@ async function buildGateInput(
       candleLatestBucketTs: freshness.latestBucketTs,
       candleRequiredBucketTs: freshness.requiredBucketTs,
       candleFresh: freshness.fresh,
+      fromPrevClosePct: moved?.fromPrevClosePct ?? null,
+      // The PROVEN kind (the same check that decides what is stored on the trade) — only a proven
+      // order-block entry is exempt from the already-moved rule.
+      entryKind: optType != null ? entryProvenanceForPick(pick, optType).entryKind : null,
     },
     freshPremium,
   };

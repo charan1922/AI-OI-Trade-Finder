@@ -7,8 +7,8 @@ description: Use when the operator asks how an open position is doing, when a po
 
 ## Why this exists
 
-The auto-trader's guard exits only at the stop, the target or the 15:12 square-off. It does not judge whether the
-idea is still alive. On 2026-10-30 INDIGO sat back inside its opening range for 40 minutes; the guard said HOLD every
+The auto-trader's guard makes its automatic exits by itself (your rules list them — never propose those). It does
+not judge anything else about whether the idea is still alive. On 2026-10-30 INDIGO sat back inside its opening range for 40 minutes; the guard said HOLD every
 pass and the loss grew. That judgement is your job.
 
 The opposite mistake costs as much. On 2026-11-30 LUPIN's TradeFinder R-Factor rose 3.04 → 4.73 while this review read a

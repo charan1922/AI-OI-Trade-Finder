@@ -15,6 +15,7 @@ import { evaluateFreshness, requiredCompletedBucket } from '@/lib/priority-refre
 import { COMMENTARY_ENTRY_CUTOFF_MIN_DEFAULT } from '@/lib/ai-commentary/generate';
 import { runTradeSuggest } from '@/lib/trade-suggest/engine';
 import { findTfSelectedSuggestion } from '@/lib/trade-suggest/tf-provenance';
+import { measureEntryStretch } from '@/lib/tf-live/context';
 import { getExecutionAdapter } from './brokers';
 import { MAX_RISK_PER_LOT_FALLBACK, minuteOfDayIST } from './config';
 import { placeEntryOrder, type ExecOutcome } from './execution';
@@ -86,6 +87,8 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
   // Fresh premium + live spot (the chart-stop risk is modelled from the two
   // together) + slippage vs the proposal quote.
   const [fresh, liveSpot] = await Promise.all([fetchOptionQuote(trade.optSecurityId), fetchLiveSpot(trade.symbol)]);
+  // Already-moved check at approval time (MAX_MOVE_FROM_PREV_CLOSE_PCT): from yesterday's close, at the live spot.
+  const moved = await measureEntryStretch(trade.symbol, date, liveSpot, trade.optionType);
   const slippagePct =
     fresh != null && trade.entryPremium > 0 ? ((fresh.ltp - trade.entryPremium) / trade.entryPremium) * 100 : null;
 
@@ -167,6 +170,9 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
     candleLatestBucketTs: freshness.latestBucketTs,
     candleRequiredBucketTs: freshness.requiredBucketTs,
     candleFresh: freshness.fresh,
+    fromPrevClosePct: moved?.fromPrevClosePct ?? null,
+    // Stored on the proposal at placement (only when the pick proved it) — the order-block exemption.
+    entryKind: trade.entryKind ?? null,
   });
   if (!verdict.allow) {
     await insertDecision({

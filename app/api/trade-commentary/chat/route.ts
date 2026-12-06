@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCommentary } from '@/lib/ai-commentary/store';
 import { todayIST } from '@/lib/ist';
+import { GUARD_EXITS_FOR_AI } from '@/lib/auto-trade/config';
 import { chatProvider, replyToOperator } from '@/lib/operator-chat/reply';
 import { addOperatorAction, addOperatorMessage, listOperatorMessages } from '@/lib/operator-chat/store';
 
@@ -36,6 +37,7 @@ async function chatFraming(date: string): Promise<string> {
     '  Confirm" — never say it is done. "Take X" → propose take_trade X. If you can see a gate that would',
     '  block it (e.g. the per-lot risk above maxRiskPerLotRupees in the suggestion), propose the setting',
     '  fix too, in the same reply, and say in one line what that change means for every future trade.',
+    `- ${GUARD_EXITS_FOR_AI} (read_app_data auto_trade_today has each trade's exitReason.)`,
     '- Never claim the gates are open or that a trade WILL be taken — only the trader\'s check_order',
     '  decides. Never invent a setting value; read it (read_app_data auto_trade_today) if you need it.',
     '- What the chat cannot do: enter a stock the scanner did not pick, or switch mode to live. Only the',

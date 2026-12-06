@@ -13,6 +13,8 @@
  *      sit outside the contract's own noise.
  *   3. Spot stop / spot target from the scanner plan (latest 5-min close in
  *      fyers_candles) — the level the AI manages; it may only ever TIGHTEN.
+ *   4. Trend flip (EXIT_ON_STRUCTURE_FLIP): a completed 5-min close through the last
+ *      swing against the trade after entry — the chart's BOS/CHoCH (structure-flip.ts).
  *
  * The AI can exit EARLIER than any of these (thesis broken etc.) — the guard
  * only makes sure an exit always exists. Kill switch does NOT stop the guard:
@@ -20,7 +22,8 @@
  */
 
 import { alerts } from '../alerts';
-import { isPastSquareOff, istMinuteLabel, minuteOfDayIST } from '../config';
+import { EXIT_ON_STRUCTURE_FLIP, isPastSquareOff, istMinuteLabel, minuteOfDayIST, STRUCTURE_FLIP_READ_MS } from '../config';
+import { pruneStructureFlipState, structureFlipReason } from './structure-flip';
 import { exitTrade } from '../execution';
 import { blindContractIds, classifyProtectedContracts, isRestTargetExecutable } from '../backstops';
 import { fetchOptionQuotesWithHealth, latestSpotRead, type OptionQuote } from '../quotes';
@@ -436,6 +439,7 @@ async function runPositionGuardCore(date: string): Promise<PositionGuardCoreResu
   for (const tradeId of [...exitAttemptMemo.keys()]) {
     if (!openIds.has(tradeId)) exitAttemptMemo.delete(tradeId);
   }
+  pruneStructureFlipState(openIds);
 
   for (const trade of open) {
     try {
@@ -558,6 +562,18 @@ async function runPositionGuardCore(date: string): Promise<PositionGuardCoreResu
             // on an open position.
             await advanceTrailingStop(trade, date, actions);
             reason = spotExitReason(trade, spotRead.price);
+          }
+        }
+        // Trend flip (EXIT_ON_STRUCTURE_FLIP): a completed 5-min close through the last swing AGAINST the
+        // trade after entry — the chart's BOS/CHoCH. Reads recorded candles only, throttled per trade; a
+        // failed or empty read never exits (the stops above still protect).
+        if (!reason && EXIT_ON_STRUCTURE_FLIP) {
+          try {
+            reason = await structureFlipReason(trade, Date.now(), STRUCTURE_FLIP_READ_MS);
+          } catch (err) {
+            const line = `${trade.symbol} ${trade.optionType}: trend-flip check skipped (${(err as Error).message})`;
+            actions.push(line);
+            console.warn(`${TAG} ${line}`);
           }
         }
       }

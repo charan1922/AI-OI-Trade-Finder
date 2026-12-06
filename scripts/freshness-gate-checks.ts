@@ -63,6 +63,8 @@ const gbase: EntryGateInput = {
   candleLatestBucketTs: REQUIRED,
   candleRequiredBucketTs: REQUIRED,
   candleFresh: true,
+  fromPrevClosePct: 1,
+  entryKind: 'breakout',
 };
 
 export async function runFreshnessGateChecks(check: Check): Promise<void> {

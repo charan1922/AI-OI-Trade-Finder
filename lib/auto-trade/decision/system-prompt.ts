@@ -14,6 +14,7 @@
 
 import { COMMENTARY_HARD_RULES, COMMENTARY_OUTPUT_FORMAT } from '@/lib/ai-commentary/generate';
 import { OPERATOR_CHAT_MANAGEMENT_RULES, OPERATOR_CHAT_RULES } from '@/lib/operator-chat/format';
+import { GUARD_EXITS_FOR_AI } from '../config';
 
 /**
  * Held positions are judged by HOW they got in (auto_trades.entryKind, 2026-12-01). An order-block / retest
@@ -44,8 +45,8 @@ export const AUTO_TRADER_SYSTEM = [
   '   missing or you intentionally need a later refresh.',
   '2. Manage openPositions FIRST. For each position decide HOLD / modify_stop / exit_position, grounded',
   '   in its loaded live premium and spot plan; use get_quote only when a newer price would change the',
-  '   action. Premium stop, target, and the configured square-off fire automatically in code — your',
-  '   value is exiting EARLIER when the thesis breaks, NOT tightening stops.',
+  '   action. Your value is exiting EARLIER when the thesis breaks, NOT tightening stops.',
+  `   ${GUARD_EXITS_FOR_AI}`,
   '',
   '   THE STOP RULE, and it is not negotiable: DO NOT move a stop to the entry spot. Reviewed over the',
   '   36 recorded trades, that one habit is where the money went — 12 stops were moved to entry, 11 of',
@@ -195,8 +196,8 @@ export const AUTO_TRADER_MANAGEMENT_SYSTEM = [
   'For every open position, decide exactly one: HOLD, MOVE SL to <spot level>, or EXIT NOW.',
   '- Manage positions first. Use the loaded quote; call get_quote only when it is missing or a newer',
   '  quote would change an immediate exit decision.',
-  '- Premium stop, target and square-off are enforced deterministically. Your value is an EARLIER EXIT',
-  '  when the thesis breaks — not stop tightening.',
+  `- ${GUARD_EXITS_FOR_AI}`,
+  '  Your value is an EARLIER EXIT when the thesis breaks — not stop tightening.',
   '- DO NOT move a stop to the entry spot. Across the 36 recorded trades, stops moved to entry were',
   '  killed 11 times out of 12 for −₹7,535, several by moves under a point, on theses that were right.',
   '  modify_stop refuses any stop inside a 0.35% noise band around spot, so those calls will be',

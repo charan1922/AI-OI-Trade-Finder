@@ -64,7 +64,8 @@ import {
 } from '@/lib/trade-suggest/candidates';
 import { chaoticOpenRatio } from '@/lib/trade-suggest/chaotic-open';
 import { detectConsolidationBreakout } from '@/lib/trade-suggest/consolidation-breakout';
-import { classifyMoveFreshness, type MoveFreshness } from '@/lib/trade-suggest/move-freshness';
+import { moveSince945 } from '@/lib/trade-suggest/move-since-945';
+import type { MoveFreshness } from '@/lib/trade-suggest/move-freshness';
 import { corroborateWithTf, getTfSnapshot, type TfSnapshot } from '@/lib/tf-live/snapshot';
 import { getTfBeaconsAt } from '@/lib/tf-live/beacon';
 import { fetchFyersDepth, spreadFromDepth } from '@/lib/fyers/market-feed';
@@ -110,6 +111,7 @@ import type {
 } from '@/lib/trade-suggest/types';
 
 const TAG = '[TradeSuggest]';
+
 
 // ─── Time window ─────────────────────────────────────────────────────────────
 
@@ -496,6 +498,7 @@ export async function runTradeSuggest(
           : direction === 'bullish'
             ? sector.weightedPct > 0
             : sector.weightedPct < 0;
+      const move = moveSince945(bars, liveSpot, direction === 'bullish' ? 'CE' : 'PE');
       return {
         symbol: trade.symbol,
         direction,
@@ -516,12 +519,8 @@ export async function runTradeSuggest(
         // For a HELD position the freshness read is an EXIT input, not an entry
         // one: a thesis that has flipped to 'fading' since 09:45 is the move
         // unwinding while we are still in it.
-        sinceEntryPct: row?.sinceEntryPct ?? null,
-        moveFreshness: classifyMoveFreshness({
-          sinceEntryPct: row?.sinceEntryPct ?? null,
-          changePctOpen: row?.changePctOpen ?? null,
-          direction,
-        }),
+        sinceEntryPct: move.sinceEntryPct,
+        moveFreshness: move.moveFreshness,
         tfCorroboration: corroborateWithTf(tfSnapshot, trade.symbol),
         // Order-block context for the HELD name (advisory; a broken with-trade
         // zone is thesis damage the AI may review for an exit — never a gate).
@@ -554,6 +553,8 @@ export async function runTradeSuggest(
     chaosRatio: number | null;
     /** Direction-aware "App Since 9:45" reading (move-freshness.ts). */
     moveFreshness: MoveFreshness;
+    /** Price-signed % since the 09:45 candle's open (moveSince945) — the figure the pick shows. */
+    sinceEntryPct: number | null;
     score: number;
   }
   const survivors: Enriched[] = [];
@@ -718,11 +719,7 @@ export async function runTradeSuggest(
     // Move freshness here is EVIDENCE for the read. The gate lives in the TF
     // selector (check ⑨, operator rule 2026-10-29: 'quiet' and 'fading' reject),
     // so a pick that reaches this point has already passed it — never a second gate.
-    const moveFreshness = classifyMoveFreshness({
-      sinceEntryPct: row.sinceEntryPct ?? null,
-      changePctOpen: row.changePctOpen ?? null,
-      direction,
-    });
+    const { sinceEntryPct, moveFreshness } = moveSince945(bars, ltp, tfPick.side);
     survivors.push({
       row,
       sector: sectorBySymbol.get(row.symbol) ?? '',
@@ -737,6 +734,7 @@ export async function runTradeSuggest(
       optShare,
       chaosRatio,
       moveFreshness,
+      sinceEntryPct,
       score: 0,
     });
   }
@@ -1063,7 +1061,7 @@ export async function runTradeSuggest(
       orBreakout: s.orBreakout,
       tfBreakout: r.breakout ?? null,
       consolidation,
-      sinceEntryPct: r.sinceEntryPct ?? null,
+      sinceEntryPct: s.sinceEntryPct,
       moveFreshness: s.moveFreshness,
       tfCorroboration,
       setupLevel: s.setupLevel,
