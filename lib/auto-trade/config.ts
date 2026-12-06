@@ -135,6 +135,19 @@ export const MAX_TOOL_STEPS = 10;
  */
 export const FAST_GUARD_TICK_MS = 15_000;
 
+/**
+ * Trend-flip exit (operator 2026-12-06: "Ok u can build"). The position guard exits an open trade once a
+ * 5-min candle CLOSES through the most recent swing against it — a CE on a close below the last swing low,
+ * a PE on a close above the last swing high (the chart's BOS/CHoCH, lib/order-blocks/structure.ts) — after
+ * entry. Measured on the 13 closed trades 2026-11-26..12-04 (exit at the option's open on the next bar):
+ * only 3 change, all losers made smaller (ADANIGREEN −₹4,800 → −₹2,760, KALYANKJIL −₹6,413 → −₹4,050,
+ * UNOMINDA −₹5,225 → −₹2,612); n=13 is small. false = the guard never checks it.
+ */
+export const EXIT_ON_STRUCTURE_FLIP = true;
+
+/** How often the guard re-reads structure for an open trade (a recorded candle lands ~10s after its close). */
+export const STRUCTURE_FLIP_READ_MS = 30_000;
+
 /** place_entry_order demands a check_order ALLOW for the SAME symbol within
  *  this window (AT-006: the check-then-place workflow is code-enforced, not
  *  prompt-enforced). Placement still re-runs every gate regardless. */

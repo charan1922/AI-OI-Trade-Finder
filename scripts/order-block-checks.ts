@@ -34,6 +34,8 @@ import { freshestEqQuote } from '../lib/fyers/quote-snapshots';
 import { closeBreaks, OB_SWING_RULES, sessionStructure, structureBreaks, type CloseBreak } from '../lib/order-blocks/structure';
 import type { ObPivot } from '../lib/order-blocks/engine';
 import { TARGET_RR } from '../lib/trade-suggest/config';
+import { describeStructureFlip, structureFlipBreak, structureFlipFromBars } from '../lib/auto-trade/risk/structure-flip';
+import { EXIT_ON_STRUCTURE_FLIP } from '../lib/auto-trade/config';
 
 export type CheckFn = (name: string, ok: boolean, detail?: string) => void;
 
@@ -711,4 +713,68 @@ function runObDoorCardChecks(check: CheckFn): void {
       freshestEqQuote(candle, undefined)?.close === 10.5 &&
       freshestEqQuote(undefined, undefined) === undefined
   );
+
+  // ── Trend-flip exit (lib/auto-trade/risk/structure-flip.ts, 2026-12-06) ──
+  {
+    const T0 = Date.parse('2026-12-01T10:05:30+05:30');
+    const brk = (side: 'bullish' | 'bearish', atIst: string, kind: 'BOS' | 'CHoCH' = 'CHoCH') => {
+      const atMs = Date.parse(`2026-12-01T${atIst}:00+05:30`);
+      return { side, price: 100, pivotBarIndex: 0, breakBarIndex: 1, atMs, startMs: atMs - 300_000, kind, rule: '3/3' as const };
+    };
+    const now = Date.parse('2026-12-01T13:00:00+05:30');
+    check(
+      'trend flip: a Put exits on the first UP break after entry; a Call on the first DOWN break',
+      structureFlipBreak('bearish', T0, [brk('bearish', '10:50', 'BOS'), brk('bullish', '12:05')], now)?.side === 'bullish' &&
+        structureFlipBreak('bullish', T0, [brk('bullish', '10:50', 'BOS'), brk('bearish', '11:00')], now)?.side === 'bearish'
+    );
+    check(
+      'trend flip: a break the trade\'s own way never exits',
+      structureFlipBreak('bearish', T0, [brk('bearish', '10:50', 'BOS'), brk('bearish', '11:30', 'BOS')], now) === null
+    );
+    check(
+      'trend flip: a break whose candle closed at/before entry is ignored',
+      structureFlipBreak('bearish', T0, [brk('bullish', '10:05')], now) === null &&
+        structureFlipBreak('bearish', Date.parse('2026-12-01T10:05:00+05:30'), [brk('bullish', '10:05')], now) === null
+    );
+    check(
+      'trend flip: a break not closed yet (after now) is not seen; no breaks / no entry time → no exit',
+      structureFlipBreak('bearish', T0, [brk('bullish', '12:05')], Date.parse('2026-12-01T12:04:59+05:30')) === null &&
+        structureFlipBreak('bearish', T0, [], now) === null &&
+        structureFlipBreak('bearish', Number.NaN, [brk('bullish', '12:05')], now) === null
+    );
+    check(
+      'trend flip: the reason names the kind, level, the candle by its START (chart label) and its close',
+      describeStructureFlip(brk('bullish', '12:05'), 1214, 'PE') === 'trend flip: CHoCH up through ₹100.00 on the 12:00 candle (closed ₹1214.00) — against the PE'
+    );
+
+    // Real candles: ADANIGREEN 2026-12-01 09:15–12:30 (prod fyers_candles EQ). Our 1200 PE opened 10:05:30 IST;
+    // the stop hit at 12:25 (−₹4,800). The flip: CHoCH up through 1212 (the 11:15 swing high) on the 12:00 candle
+    // (close 1214).
+    const fxA = JSON.parse(readFileSync('scripts/fixtures/adanigreen-2026-12-01-structure.json', 'utf8')) as {
+      bars: [string, number, number, number, number, number, number][];
+    };
+    const adani = fxA.bars.map(([date, ts, o, h, l, c, v]) => ({ date, startMs: ts * 1000, endMs: ts * 1000 + 300_000, open: o, high: h, low: l, close: c, volume: v }));
+    const pe = { symbol: 'ADANIGREEN', date: '2026-12-01', direction: 'bearish' as const, optionType: 'PE' as const, openedAt: '2026-12-01T04:35:30.111Z' };
+    const at = (t: string) => Date.parse(`2026-12-01T${t}:00+05:30`);
+    const flipAt1205 = structureFlipFromBars(pe, adani, at('12:05'));
+    check(
+      'trend flip (real candles): ADANIGREEN 2026-12-01 PE → exits on the 12:00 candle, CHoCH up through ₹1212, closed ₹1214',
+      flipAt1205 === 'trend flip: CHoCH up through ₹1212.00 on the 12:00 candle (closed ₹1214.00) — against the PE',
+      String(flipAt1205)
+    );
+    check(
+      'trend flip (real candles): no exit before that candle closes (12:04:59) — not on the 10:10 bounce, not on the 11:15 top',
+      structureFlipFromBars(pe, adani, at('12:05') - 1000) === null && structureFlipFromBars(pe, adani, at('11:35')) === null
+    );
+    check(
+      'trend flip (real candles): the same day read for a CALL opened 10:05 exits on the first DOWN break instead',
+      (structureFlipFromBars({ ...pe, direction: 'bullish', optionType: 'CE' }, adani, at('12:05')) ?? '').startsWith('trend flip: BOS down')
+    );
+    check(
+      'trend flip: switch is on, the guard calls it, and it reads only recorded candles (loadObBars)',
+      EXIT_ON_STRUCTURE_FLIP === true &&
+        readFileSync('lib/auto-trade/risk/position-guard.ts', 'utf8').includes('structureFlipReason(trade, Date.now(), STRUCTURE_FLIP_READ_MS)') &&
+        readFileSync('lib/auto-trade/risk/structure-flip.ts', 'utf8').includes('await loadObBars(trade.symbol, trade.date, nowMs)')
+    );
+  }
 }
