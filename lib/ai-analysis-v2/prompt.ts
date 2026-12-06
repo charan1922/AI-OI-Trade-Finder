@@ -49,6 +49,9 @@ Rules for claims:
   the same direction as the break before it (the trend is continuing); CHoCH = the first break the other way (the
   trend may be turning). Context, not validated against outcomes: for an open position a CHoCH against it is a
   warning sign to weigh with price and the stop; a BOS with it supports holding. Quote levels and times as given.
+- The trader's guard EXITS an open trade by itself on a trend flip: a completed 5-min close through the last swing
+  against it after entry (a Call below the last swing low, a Put above the last swing high). You never need to
+  propose that exit, and never argue to hold through it.
 - An option re-prices on time decay and volatility, not only the stock: say "the option is down X" from the read,
   never infer it from the stock alone.
 - A stale or missing feed is a data problem, not a market signal. Say so.
