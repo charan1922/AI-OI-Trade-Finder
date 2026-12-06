@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { bookFirst } from '@/lib/ai-analysis-v2/book-first';
+import { unbackedActionClaims, unbackedClaimNote } from '@/lib/ai-analysis-v2/action-claims';
 import { EXIT_ON_STRUCTURE_FLIP, GUARD_EXITS_FOR_AI } from '@/lib/auto-trade/config';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -744,6 +745,27 @@ check('guard exits: all three AIs read the one shared GUARD_EXITS_FOR_AI sentenc
   for (const f of ['lib/auto-trade/decision/system-prompt.ts', 'lib/ai-analysis-v2/prompt.ts', 'app/api/trade-commentary/chat/route.ts', 'lib/ai-analysis-v2/skills/review-position/SKILL.md']) {
     assert.ok(!/close through the last swing/.test(readFileSync(f, 'utf8')), `${f} must not restate the rule`);
   }
+});
+
+// ── AI v2 never claims an action it did not prepare (real messages, 2026-12-01) ──
+check('v2 claims: the real ADANIGREEN "Exiting now (Auto)" with NO action prepared is caught', () => {
+  const adani =
+    '**Exiting ADANIGREEN 1200 PE now — the short has gone nowhere (Auto; result appears below).** The deciding fact: after 43 minutes spot is 1208.5 vs your 1207.7 entry. HAL already closed at ₹192.85 (+₹1,057). Next check in 10 minutes.';
+  assert.deepEqual(unbackedActionClaims(adani, []), ['exit']);
+  assert.ok(unbackedClaimNote(['exit']).includes('no exit was actually sent'));
+});
+check('v2 claims: the real HAL exit and stop move WITH their actions pass; without them they are caught', () => {
+  const halExit =
+    "**Exiting HAL now — you're right that the peak is behind us.** The exit runs at market — result appears below. ADANIGREEN unchanged: stop 1219.78 holds — exit at the stop or a close above it.";
+  assert.deepEqual(unbackedActionClaims(halExit, [{ kind: 'exit', symbol: 'HAL' }]), []);
+  const halStop = "**ADANIGREEN is close to its stop; HAL keeps working — tightening HAL's stop 5340 → 5370 (Auto, running now).** Exit happens at the stop or if spot closes above 1219.78.";
+  assert.deepEqual(unbackedActionClaims(halStop, [{ kind: 'move_stop', symbol: 'HAL' }]), []);
+  assert.deepEqual(unbackedActionClaims(halStop, []), ['move_stop']);
+});
+check('v2 claims: conditional / negated wording is not a claim; an exit claimed for the WRONG symbol is caught', () => {
+  assert.deepEqual(unbackedActionClaims("**HAL is still a HOLD — the idea is intact, so I'm not exiting it.** Exit if spot closes below 5325.", []), []);
+  assert.deepEqual(unbackedActionClaims('Exiting ADANIGREEN now (Auto).', [{ kind: 'exit', symbol: 'HAL' }]), ['exit']);
+  assert.ok(/unbackedActionClaims\(\s*answer,/.test(readFileSync('lib/ai-analysis-v2/graph.ts', 'utf8')), 'review node calls the check');
 });
 
 // ── AI v2 auto_trade_today: the book first so open trades fit the 8k read (prod measured 2026-12-01) ──

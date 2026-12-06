@@ -25,6 +25,7 @@ import { imageRules, instructions, liveContext, UNPROMPTED_RULES } from './promp
 import { QUIET_TOOLS, readableArgs, runTool, stepTitle, toolDefs, type TurnState } from './tools';
 import type { AgentEvent, StepRecord, V2Message } from './types';
 import type { ChatMemory } from './background-store';
+import { unbackedActionClaims, unbackedClaimNote } from './action-claims';
 
 /** Model rounds per turn. Every round re-sends the conversation, so this is also a token cap. */
 export const MAX_ROUNDS = 8;
@@ -272,6 +273,22 @@ async function review(state: State, config: Config): Promise<Partial<State>> {
         `Not done yet: ${ctx.openPositions.join(', ')} is open. Load the review-position skill, follow it, and decide HOLD / TIGHTEN / EXIT on the thesis before you finish.`
       );
     }
+  }
+  // 3. Never claim an action that was not prepared (seen 2026-12-01: "Exiting ADANIGREEN now (Auto; result appears
+  //    below)" with no propose_action call — nothing was sent; the trade later stopped out at −₹4,800).
+  const unbacked = unbackedActionClaims(
+    answer,
+    ctx.turn.proposals.map((p) => p.action)
+  );
+  if (unbacked.length) {
+    if (!asked.has('claims')) {
+      return reply(
+        'claims',
+        `Not done: your answer says a ${unbacked.join(' / ')} is happening now, but you prepared no such action, so nothing would happen. Either call propose_action for it, or rewrite the answer so it does not claim it.`
+      );
+    }
+    // Still claiming after the one retry: the operator sees a plain correction instead of a false "done".
+    return { reviewRetry: false, answer: `${state.answer.trimEnd()}\n\n${unbackedClaimNote(unbacked)}` };
   }
   return { reviewRetry: false };
 }

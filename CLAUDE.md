@@ -80,6 +80,7 @@ A separate page with its own sidebar entry, APIs, tables, prompts, actions and d
   - The `review` node rejects, once, an answer that is short, bookkeeping only, or tool markup.
   - A check-in with an open position must load review-position or take a snapshot.
   - why-no-trade reads the list of dates ONCE. It never probes dates one by one.
+  - An answer may not claim an exit or stop move "now" that it did not prepare (`action-claims.ts`, review check 3): asked once to call propose_action or drop the claim, then a visible "no exit was actually sent" note is appended. Seen 2026-12-01: "Exiting ADANIGREEN now (Auto; result appears below)" with no propose_action call — nothing was sent, it said HOLD five minutes later, and the trade stopped out at −₹4,800.
 - **Facts the model must not derive:**
   - `toIst()` rewrites every UTC ISO timestamp to IST before the model sees it, in `read_data` and in the market tools. The model turned 04:40Z into "09:40 IST" for a 10:10 fill.
   - `check_market_sideways`, `sector_scope` and `nifty_context` are labelled LIVE ONLY, and the sideways read carries `readingFor`. The model presented today's sideways reading as 30 Oct's.
