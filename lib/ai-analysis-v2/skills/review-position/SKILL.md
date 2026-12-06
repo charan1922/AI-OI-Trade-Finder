@@ -7,8 +7,7 @@ description: Use when the operator asks how an open position is doing, when a po
 
 ## Why this exists
 
-The auto-trader's guard exits at the stop, the target, the 15:12 square-off, and on a trend flip (a 5-min close
-through the last swing against the trade after entry — BOS/CHoCH against; you never need to act on that). It does
+The auto-trader's guard makes its automatic exits by itself (your rules list them — never propose those). It does
 not judge anything else about whether the idea is still alive. On 2026-10-30 INDIGO sat back inside its opening range for 40 minutes; the guard said HOLD every
 pass and the loss grew. That judgement is your job.
 

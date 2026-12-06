@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { bookFirst } from '@/lib/ai-analysis-v2/book-first';
+import { EXIT_ON_STRUCTURE_FLIP, GUARD_EXITS_FOR_AI } from '@/lib/auto-trade/config';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import OpenAI from 'openai';
@@ -731,6 +732,18 @@ await checkAsync('MiMo forced-final HTTP request also disables thinking', async 
   const forcedFinal = payloads.at(-1);
   assert.ok(forcedFinal && !Object.hasOwn(forcedFinal, 'tools'));
   assert.equal((forcedFinal?.thinking as { type?: string })?.type, 'disabled');
+});
+
+// ── The guard's automatic exits: ONE sentence (GUARD_EXITS_FOR_AI) shared by every AI prompt ──
+check('guard exits: all three AIs read the one shared GUARD_EXITS_FOR_AI sentence, and no old copy survives', () => {
+  assert.ok(GUARD_EXITS_FOR_AI.includes('trend flip') === EXIT_ON_STRUCTURE_FLIP, 'sentence follows the switch');
+  assert.ok(AUTO_TRADER_SYSTEM.includes(GUARD_EXITS_FOR_AI), 'auto-trader entry prompt');
+  assert.ok(AUTO_TRADER_MANAGEMENT_SYSTEM.includes(GUARD_EXITS_FOR_AI), 'auto-trader management prompt');
+  assert.ok(readFileSync('lib/ai-analysis-v2/prompt.ts', 'utf8').includes('- ${GUARD_EXITS_FOR_AI}'), 'AI v2 rules');
+  assert.ok(readFileSync('app/api/trade-commentary/chat/route.ts', 'utf8').includes('`- ${GUARD_EXITS_FOR_AI}'), 'v1 chat framing');
+  for (const f of ['lib/auto-trade/decision/system-prompt.ts', 'lib/ai-analysis-v2/prompt.ts', 'app/api/trade-commentary/chat/route.ts', 'lib/ai-analysis-v2/skills/review-position/SKILL.md']) {
+    assert.ok(!/close through the last swing/.test(readFileSync(f, 'utf8')), `${f} must not restate the rule`);
+  }
 });
 
 // ── AI v2 auto_trade_today: the book first so open trades fit the 8k read (prod measured 2026-12-01) ──

@@ -148,6 +148,19 @@ export const EXIT_ON_STRUCTURE_FLIP = true;
 /** How often the guard re-reads structure for an open trade (a recorded candle lands ~10s after its close). */
 export const STRUCTURE_FLIP_READ_MS = 30_000;
 
+/**
+ * ONE description of the guard's automatic exits for every AI prompt — the auto-trader
+ * (decision/system-prompt.ts), AI Analysis v2 (lib/ai-analysis-v2/prompt.ts) and the v1 chat
+ * (app/api/trade-commentary/chat/route.ts) — so they can never disagree with the code or with each other.
+ * It follows EXIT_ON_STRUCTURE_FLIP: switch the exit off and every prompt stops claiming it.
+ */
+export const GUARD_EXITS_FOR_AI =
+  "The trader's code guard exits an open trade by itself at the premium stop, the spot stop, the target and the forced square-off" +
+  (EXIT_ON_STRUCTURE_FLIP
+    ? ', and on a trend flip: a completed 5-min close through the last swing against the trade after entry (a Call below the last swing low, a Put above the last swing high — BOS/CHoCH against)'
+    : '') +
+  ". Nobody needs to propose these exits, and never argue to hold through one. Asked why a trade closed, read its exitReason — never guess.";
+
 /** place_entry_order demands a check_order ALLOW for the SAME symbol within
  *  this window (AT-006: the check-then-place workflow is code-enforced, not
  *  prompt-enforced). Placement still re-runs every gate regardless. */
