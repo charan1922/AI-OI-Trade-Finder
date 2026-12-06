@@ -149,7 +149,8 @@ export const EXIT_ON_STRUCTURE_FLIP = true;
  * No entry once the stock has already moved this far from YESTERDAY'S CLOSE in the trade's direction
  * (operator 2026-12-06: "consider only yesterday … 3.85% and above no entry, no trade"). Yesterday's close is the
  * same base TradeFinder's % change uses (verified 2026-12-01: ADANIGREEN 1209.50 vs 1274.80 = −5.12%, its param_2).
- * Applies to EVERY entry (breakout and order-block doors, AI and human approval) via risk/gates.ts.
+ * Applies to every entry EXCEPT a proven order-block entry (operator: "except for order block" — it buys a
+ * pullback, not the run), on the AI path and human approval alike, via risk/gates.ts.
  * On the 13 closed trades 2026-11-26..12-04 it blocks 5 (KFINTECH, BDL, ADANIGREEN, MAZDOCK, UNOMINDA:
  * −₹11,129 together) and no winner (HAL 3.2%, FORCEMOT 3.1%, AXISBANK 2.3% pass). n=13 is small.
  */

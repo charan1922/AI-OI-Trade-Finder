@@ -81,6 +81,7 @@ function passingGate(over: Partial<EntryGateInput> = {}): EntryGateInput {
     candleRequiredBucketTs: 1_000_000_000,
     candleFresh: true,
     fromPrevClosePct: 1,
+    entryKind: 'breakout',
     // These fixtures test the stop-risk gate's logic, so they switch it ON
     // explicitly; production runs it OFF (ENTRY_STOP_RISK_GATE, 2026-11-19) —
     // the "switched off" checks at the end of runPremiumStopChecks cover that.
@@ -524,4 +525,15 @@ export function runPremiumStopChecks(check: CheckFn): void {
     refused(passingGate({ fromPrevClosePct: null })) && refused(passingGate({ fromPrevClosePct: Number.NaN }))
   );
   check('moved: applies with the stop-risk switch off too (it is not a stop rule)', refused(off({ fromPrevClosePct: 4 })));
+  check(
+    'moved: a PROVEN order-block entry is exempt (operator: "except for order block") — even at 5.26% or unmeasurable',
+    !refused(passingGate({ entryKind: 'order-block', fromPrevClosePct: 5.26 })) &&
+      !refused(passingGate({ entryKind: 'order-block', fromPrevClosePct: null }))
+  );
+  check(
+    'moved: only order-block is exempt — a retest, a breakout or an unproven (null) kind at 4% is refused',
+    refused(passingGate({ entryKind: 'retest', fromPrevClosePct: 4 })) &&
+      refused(passingGate({ entryKind: 'breakout', fromPrevClosePct: 4 })) &&
+      refused(passingGate({ entryKind: null, fromPrevClosePct: 4 }))
+  );
 }

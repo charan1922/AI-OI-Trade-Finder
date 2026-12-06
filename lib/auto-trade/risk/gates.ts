@@ -20,6 +20,7 @@ import {
 } from '../config';
 import { ENTRY_STOP_RISK_GATE } from '@/lib/trade-suggest/config';
 import type { AutoTradeSettings, GateVerdict } from '../types';
+import type { EntryKind } from '../entry-kind';
 
 export interface EntryGateInput {
   /** Refuse picks whose modelled loss at the chart stop exceeds the per-lot budget.
@@ -105,6 +106,10 @@ export interface EntryGateInput {
    *  the live spot (lib/tf-live/stretch.ts measureStretch: up for a CE, down for a PE; negative = moved
    *  against). REQUIRED so no entry path can forget it; null = cannot verify → the entry fails closed. */
   fromPrevClosePct: number | null;
+  /** How this entry gets in, as PROVEN by the pick (entry-kind.ts entryProvenanceForPick) or stored on the
+   *  approved trade. 'order-block' is exempt from the already-moved rule (operator 2026-12-06: "except for
+   *  order block"); anything else — including null/unproven — is not. REQUIRED so no path can forget it. */
+  entryKind: EntryKind | null;
 }
 
 export function checkEntryGates(x: EntryGateInput): GateVerdict {
@@ -290,7 +295,10 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
   }
   if (!x.hasSlSpot) reasons.push('scanner plan has no spot stop-loss — unmanaged entries are not allowed');
   // Already moved too far (operator 2026-12-06): from YESTERDAY'S close, in the trade's direction.
-  if (x.fromPrevClosePct == null || !Number.isFinite(x.fromPrevClosePct)) {
+  // An order-block entry is exempt — it buys a pullback, not the run (operator: "except for order block").
+  if (x.entryKind === 'order-block') {
+    // exempt
+  } else if (x.fromPrevClosePct == null || !Number.isFinite(x.fromPrevClosePct)) {
     reasons.push("move from yesterday's close cannot be measured (no official previous close or live spot) — failing closed");
   } else if (x.fromPrevClosePct >= MAX_MOVE_FROM_PREV_CLOSE_PCT) {
     reasons.push(

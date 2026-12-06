@@ -341,6 +341,9 @@ async function buildGateInput(
       candleRequiredBucketTs: freshness.requiredBucketTs,
       candleFresh: freshness.fresh,
       fromPrevClosePct: moved?.fromPrevClosePct ?? null,
+      // The PROVEN kind (the same check that decides what is stored on the trade) — only a proven
+      // order-block entry is exempt from the already-moved rule.
+      entryKind: optType != null ? entryProvenanceForPick(pick, optType).entryKind : null,
     },
     freshPremium,
   };

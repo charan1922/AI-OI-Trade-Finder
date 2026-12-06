@@ -171,6 +171,8 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
     candleRequiredBucketTs: freshness.requiredBucketTs,
     candleFresh: freshness.fresh,
     fromPrevClosePct: moved?.fromPrevClosePct ?? null,
+    // Stored on the proposal at placement (only when the pick proved it) — the order-block exemption.
+    entryKind: trade.entryKind ?? null,
   });
   if (!verdict.allow) {
     await insertDecision({
