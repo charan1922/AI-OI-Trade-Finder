@@ -976,6 +976,10 @@ function main(): void {
       (selectorSrc.match(/trendShape/g) ?? []).length === 1
     );
     check('trend: not in GATE_ORDER — exactly nine checks', GATE_ORDER.length === 9 && !(GATE_ORDER as readonly string[]).includes('trendShape'));
+    check(
+      'card order (operator 2026-12-07): ①–④ the data flags (ORB, TF beacon, options pool, OI/active list), then ⑤–⑨ movement',
+      GATE_ORDER.join(',') === 'orb,beacon,pool,inNseList,climbing,moving,notExtended,notChasing,fresh'
+    );
     check('trend: no selector config knob for it', !/trendshape|trendday|trend_shape/.test(JSON.stringify(DEFAULT_TF_SELECTOR_CONFIG).toLowerCase()));
   }
 

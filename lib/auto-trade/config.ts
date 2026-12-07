@@ -151,10 +151,12 @@ export const EXIT_ON_STRUCTURE_FLIP = true;
  * same base TradeFinder's % change uses (verified 2026-12-01: ADANIGREEN 1209.50 vs 1274.80 = −5.12%, its param_2).
  * Applies to every entry EXCEPT a proven order-block entry (operator: "except for order block" — it buys a
  * pullback, not the run), on the AI path and human approval alike, via risk/gates.ts.
- * On the 13 closed trades 2026-11-26..12-04 it blocks 5 (KFINTECH, BDL, ADANIGREEN, MAZDOCK, UNOMINDA:
- * −₹11,129 together) and no winner (HAL 3.2%, FORCEMOT 3.1%, AXISBANK 2.3% pass). n=13 is small.
+ * Set to 3.85 on 2026-12-06; tightened to 3.6 on 2026-12-07 (operator) after DRREDDY entered at +3.75% and
+ * stopped out −₹5,031 — it slipped under 3.85 by 0.10. On the 13 closed trades 2026-11-26..12-04 the 3.85
+ * limit blocks 5 (KFINTECH, BDL, ADANIGREEN, MAZDOCK, UNOMINDA: −₹11,129 together) and no winner (HAL 3.2%,
+ * FORCEMOT 3.1%, AXISBANK 2.3% pass — all still under 3.6). n=13 is small.
  */
-export const MAX_MOVE_FROM_PREV_CLOSE_PCT = 3.85;
+export const MAX_MOVE_FROM_PREV_CLOSE_PCT = 3.6;
 
 /** How often the guard re-reads structure for an open trade (a recorded candle lands ~10s after its close). */
 export const STRUCTURE_FLIP_READ_MS = 30_000;

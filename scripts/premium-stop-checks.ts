@@ -511,12 +511,13 @@ export function runPremiumStopChecks(check: CheckFn): void {
   check('stop-risk switch off: a plan with no spot stop is STILL refused (open-trade stops stay)', refused(off({ hasSlSpot: false })));
 
   // ── Already moved too far from YESTERDAY'S close (MAX_MOVE_FROM_PREV_CLOSE_PCT, operator 2026-12-06) ──
-  check(`moved: the limit is ${MAX_MOVE_FROM_PREV_CLOSE_PCT}% (operator rule)`, MAX_MOVE_FROM_PREV_CLOSE_PCT === 3.85);
-  check('moved: 3.84% from yesterday\'s close the trade\'s way → allowed', !refused(passingGate({ fromPrevClosePct: 3.84 })));
+  check(`moved: the limit is ${MAX_MOVE_FROM_PREV_CLOSE_PCT}% (operator rule)`, MAX_MOVE_FROM_PREV_CLOSE_PCT === 3.6);
+  check('moved: 3.59% from yesterday\'s close the trade\'s way → allowed', !refused(passingGate({ fromPrevClosePct: 3.59 })));
   check(
-    'moved: exactly 3.85% → refused, and the reason says so',
-    refused(passingGate({ fromPrevClosePct: 3.85 })) && because(passingGate({ fromPrevClosePct: 3.85 }), "from yesterday's close")
+    'moved: exactly 3.6% → refused, and the reason says so',
+    refused(passingGate({ fromPrevClosePct: 3.6 })) && because(passingGate({ fromPrevClosePct: 3.6 }), "from yesterday's close")
   );
+  check('moved: DRREDDY 2026-12-07 (3.75% at the 10:25 entry, stopped out −₹5,031) → refused', refused(passingGate({ fromPrevClosePct: 3.75 })));
   check('moved: ADANIGREEN 2026-12-01 (5.26% the Put\'s way at 10:05) → refused', refused(passingGate({ fromPrevClosePct: 5.26 })));
   check('moved: HAL 2026-11-27 (3.2%, a +₹6,915 winner) → allowed', !refused(passingGate({ fromPrevClosePct: 3.2 })));
   check('moved: a move AGAINST the trade (−5%) is not "already moved" → allowed', !refused(passingGate({ fromPrevClosePct: -5 })));

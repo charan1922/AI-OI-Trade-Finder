@@ -8,7 +8,7 @@
  * (TAKE), what is close and exactly which check it still needs (WATCH), what has
  * stalled, and what climbed earlier but left the top 20 (DROPPED — never just
  * vanishes). Every verdict comes from /api/tf/race, which runs the SAME selector
- * the auto-trader uses; the nine dots are that selector's checks in its own order.
+ * the auto-trader uses; the nine dots are that selector's checks — ①–④ the data flags, ⑤–⑨ the movement checks (board-view GATE_ORDER).
  * The 10th dot is DOOR 2, the order-block entry (lib/order-blocks/ob-door.ts): the route runs the scanner's
  * own obDoorEligible + obDoorTakes, so a "TAKE · OB" row is a name the auto-trader takes through door 2.
  *
