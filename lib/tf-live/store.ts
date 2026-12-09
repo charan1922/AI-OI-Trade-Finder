@@ -42,6 +42,14 @@ async function ensureTables(): Promise<void> {
     )
   `);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_tf_live_captures_at ON tf_live_captures(capturedAt)`);
+  // Every board/race/snapshot reader filters `endpoint IN (…) AND status = 'success' AND
+  // date(datetime(capturedAt, …)) = ?`. The function on capturedAt defeats the index above,
+  // so without this one each read walked all ~33k rows (payloads included). Measured
+  // 2026-12-09 on a cold box: /login 17–60s, /api/health 2.5s, ~10 MB/s of disk reads with
+  // nobody using the app; with it the filters run from this covering index (0 MB/s, 0.14s).
+  await prisma.$executeRawUnsafe(
+    `CREATE INDEX IF NOT EXISTS idx_tf_live_captures_ep_status_at ON tf_live_captures(endpoint, status, capturedAt)`
+  );
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS tf_live_rows (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

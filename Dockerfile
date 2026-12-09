@@ -80,7 +80,12 @@ FROM node:24-trixie-slim AS runtime
 # Runtime needs ONLY openssl (Prisma query engine) + ca-certificates + pnpm (the
 # start command below uses `pnpm prisma db push` / `pnpm exec next start`). The
 # C/C++ toolchain is deliberately ABSENT — that absence IS the size saving.
+#
+# `apt-get upgrade` pulls Debian's security fixes that landed after the base tag
+# was cut (Trivy 2026-12-09: libc6, openssl, libzstd1, libdbus all had fixed
+# versions the image did not carry).
 RUN apt-get update \
+  && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends ca-certificates openssl \
   && rm -rf /var/lib/apt/lists/* \
   && npm i -g pnpm@12
@@ -97,8 +102,12 @@ WORKDIR /app
 # TypeScript), so scripts/verify-playwright-pin.ts fails CI if this version drifts
 # from the lockfile — a mismatch would install libs for one Chromium and copy a
 # different one in below.
+# npm itself is deleted at the end: this `npx` is its last use (pnpm was installed
+# above and runs standalone), and the bundled npm carried tar@7.5.22 — 22 HIGH CVEs
+# in Trivy 2026-12-09 — for a tool nothing at runtime calls.
 RUN npx --yes playwright@1.64.1 install-deps chromium \
-  && rm -rf /var/lib/apt/lists/* /root/.npm
+  && rm -rf /var/lib/apt/lists/* /root/.npm \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # The browser binary itself, lifted from the builder's cached layer rather than
 # re-downloaded. Must land on the same PLAYWRIGHT_BROWSERS_PATH the builder used,
