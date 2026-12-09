@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { approveTrade, rejectTrade } from '@/lib/auto-trade/approval';
 import { runOrderPipelineSmoke } from '@/lib/auto-trade/brokers/fyers-adapter';
+import { runDhanOrderSmoke } from '@/lib/auto-trade/brokers/dhan-smoke';
+import { getAutoTradeSettings } from '@/lib/auto-trade/settings';
 import { runAutoTradePass } from '@/lib/auto-trade/engine';
 import { exitTrade } from '@/lib/auto-trade/execution';
 import { clearRiskLatch } from '@/lib/auto-trade/risk/latch';
@@ -152,13 +154,14 @@ export async function POST(req: Request) {
         expiryDate: expiryRow.expiryDate,
         lotSize: Number(lotRow.lotSize),
       };
-      const result = await runOrderPipelineSmoke(contract);
+      const { broker } = await getAutoTradeSettings();
+      const result = broker === 'dhan' ? await runDhanOrderSmoke(contract) : await runOrderPipelineSmoke(contract);
       await insertDecision({
         date: today,
         pass: 'system',
         provider: null,
         model: null,
-        summary: `Operator order-pipeline smoke test (${underlying} ${contract.strike}CE ${contract.expiryDate}): ${result.ok ? 'PASS' : 'FAIL'} — ${result.steps.join(' · ')}`,
+        summary: `Operator order-pipeline smoke test on ${broker} (${underlying} ${contract.strike}CE ${contract.expiryDate}): ${result.ok ? 'PASS' : 'FAIL'} — ${result.steps.join(' · ')}`,
         toolTrace: [],
         promptTokens: null,
         completionTokens: null,
