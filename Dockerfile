@@ -6,7 +6,7 @@
 # a C/C++ toolchain (python3/make/g++) to COMPILE at install time — but NOT to
 # RUN, once the .node binaries exist. The previous single-stage image baked that
 # ~250-300MB compiler into the image the box PULLS on every deploy. Here the
-# toolchain lives ONLY in the `builder` stage; `runtime` copies the already-built
+# toolchain lives ONLY in the `deps`/`builder` stages; `runtime` copies the already-built
 # node_modules + app onto a clean base, so the deploy image is that much smaller
 # with byte-identical runtime behaviour.
 #
@@ -16,8 +16,13 @@
 # (node:24-trixie-slim), so the compiled native binaries copied across are
 # ABI/arch-compatible — the one rule that makes copying node_modules safe.
 
-# ---- Stage 1: builder — has the compiler; produces node_modules + .next -------
-FROM node:24-trixie-slim AS builder
+# ---- Stage 1: deps — has the compiler; produces node_modules ONLY -----------
+# Split from the build (2026-12-10) so node_modules is its own image layer, keyed
+# on the lockfile + prisma/ alone. A code-only commit then reuses the SAME layer
+# digest: CI's push skips it ("layer already exists") and the box's pull skips
+# it, so a deploy moves only the small .next + source layer instead of the whole
+# multi-GB tree.
+FROM node:24-trixie-slim AS deps
 
 # Build toolchain for native modules, in case a prebuilt binary isn't published
 # for this platform. openssl is Prisma's dependency.
@@ -35,6 +40,12 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
+# The Prisma client is generated INTO node_modules, so it is generated here —
+# from prisma/ alone — before any source is copied. Generating after `COPY . .`
+# would rewrite node_modules on every commit and defeat the split.
+COPY prisma ./prisma
+RUN pnpm prisma generate --config prisma/prisma.config.ts
+
 # No browser in this image (2026-12-10). Chromium for the TradeFinder capture
 # runs ONLY in the tf-worker systemd service on the host, which has its own
 # Playwright and Chromium in /opt/tf-worker (deploy/tf-worker/README.md). The app
@@ -42,15 +53,23 @@ RUN pnpm install --frozen-lockfile
 # ~680MB /ms-playwright copy plus Chromium's OS libraries were dead weight on
 # every build and pull.
 
+# ---- Stage 2: builder — source + next build on top of deps ------------------
+FROM deps AS builder
 # Source + build. No secrets are needed at build time — lib/env.ts treats every
-# var as optional, and the pages are client-rendered.
+# var as optional, and the pages are client-rendered. node_modules is in
+# .dockerignore, so this copy cannot touch the deps tree.
 COPY . .
 # NEXT_SKIP_BUILD_TYPECHECK: types are checked by CI's validate job (see
 # next.config.ts), so the image build skips that duplicate ~30s step.
-RUN pnpm prisma generate --config prisma/prisma.config.ts \
-  && NEXT_SKIP_BUILD_TYPECHECK=1 pnpm build
+RUN NEXT_SKIP_BUILD_TYPECHECK=1 pnpm build
 
-# ---- Stage 2: runtime — no compiler; just runs the built app ------------------
+# ---- Stage 3: appfiles — the built tree WITHOUT node_modules ----------------
+# Plain stable syntax instead of `COPY --exclude`: COPY --from reads this stage's
+# final filesystem, which no longer has node_modules.
+FROM builder AS appfiles
+RUN rm -rf /app/node_modules
+
+# ---- Stage 4: runtime — no compiler; just runs the built app ------------------
 FROM node:24-trixie-slim AS runtime
 
 # Runtime needs ONLY openssl (Prisma query engine) + ca-certificates + pnpm (the
@@ -75,12 +94,14 @@ WORKDIR /app
 # 2026-12-09.
 RUN rm -rf /root/.npm /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
-# The whole built working tree from the builder: node_modules (compiled .node
-# binaries + the generated Prisma client), .next, source, and the package files.
-# Same base OS/arch as the builder, so those native binaries load unchanged.
-# LAST on purpose — it is the layer that changes every commit, so everything
-# expensive above it stays cached.
-COPY --from=builder /app ./
+# node_modules (compiled .node binaries + the generated Prisma client) as its OWN
+# layer, from deps: unchanged unless the lockfile or prisma/ changes, so it is
+# neither re-pushed nor re-pulled on a code-only deploy. Same base OS/arch as the
+# builder, so those native binaries load unchanged.
+COPY --from=deps /app/node_modules ./node_modules
+# Then .next, source and the package files — the layer that changes every commit,
+# LAST so everything above it stays cached.
+COPY --from=appfiles /app ./
 
 # CMD invokes this before every app boot. Fail the image build—not production
 # startup—if a future .dockerignore change drops the required migration again.
