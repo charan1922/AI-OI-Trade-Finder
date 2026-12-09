@@ -4,6 +4,12 @@
 
 ---
 
+> ⚠️ **2026-12-09 — the 08:15 EventBridge start timer no longer exists.** The box moved to a
+> new AWS account (instance `projectr-app`, 13.127.17.18) and the timer, its IAM role and the
+> old machines were deleted. Nothing can power a *stopped* box back on, so **keep
+> `AUTO_SHUTDOWN` OFF** (and the `autostop.hold` file in place) or the box would stop at 16:30
+> and stay off until someone starts it by hand. The text below describes the old design.
+
 **Status: built and live (2026-07-17), switched OFF by default.** Flip
 **`AUTO_SHUTDOWN`** on `/config` to enable it; until then the box stays up 24×7 and
 nothing powers off. Manual `box:start`/`box:stop` work either way.
@@ -43,8 +49,7 @@ only when **all four** hold:
 3. **Toggle on** — the `AUTO_SHUTDOWN` switch on `/config` is ON. Read from the app DB by
    `checkshutdown.js`, which **fail-safes to OFF** on any error/missing row, so it never
    stops unexpectedly.
-4. **Flat** — no open/placing/pending trade (reuses `checkopen.js`, the same check the
-   deploy guard uses). It will not power off mid-trade regardless of the clock.
+4. **Flat** — no open/placing/pending trade (reuses `checkopen.js`, which auto-deploy now only logs). It will not power off mid-trade regardless of the clock.
 
 `AUTO_SHUTDOWN` defaults **OFF**, so during live testing the box stays up 24×7 with no
 surprise shutdowns. Flip it ON from `/config` once you want the cost saving.

@@ -56,18 +56,18 @@ built-in `GITHUB_TOKEN` in Actions — nothing to configure.
 
 ## 4. Auto-deploy cron (on the box)
 
-`/opt/projectr/auto-deploy.sh`, run by cron every ~10 minutes. Each run:
+`/opt/projectr/auto-deploy.sh`, run by cron every minute. Each run:
 
 1. Compare the remote `:latest` digest to the running container's image digest. Same →
    no-op.
-2. **Open-position guard:** check for an open/placing/pending trade via
-   `/opt/projectr/checkopen.js` (queries `auto_trades` inside the container). **If a
-   trade is open, skip** — it never restarts mid-trade. Retries on a later tick.
-3. New digest + flat → `docker pull`, recreate `projectr`, health-check (login → 200),
-   log to `/opt/projectr/deploy.log`.
+2. New digest → `docker pull`, recreate `projectr`, health-check (login → 200), log to
+   `/opt/projectr/deploy.log`.
 
-> So a pushed fix can sit "pending" for a few minutes if a trade is open — that's the
-> guard, not a failure. Confirm with `pnpm box:status` or `/logs`.
+> **Deploys are immediate, even with a trade open** (operator decision 2026-12-09). There
+> is no open-position guard any more; the open-trade count is only logged on the DEPLOY
+> line (`checkopen.js`). The position guard resumes from the database on restart, so an
+> open trade keeps its stop/target — but there is a few-second window while the container
+> restarts. Confirm a deploy with `pnpm box:status` or `/logs`.
 
 ## Branch model
 

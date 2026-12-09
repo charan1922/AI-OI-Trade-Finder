@@ -47,8 +47,8 @@ and while the box slept.
 git push origin main:prod    # or <branch>:prod — triggers CI → :latest
 ```
 
-The box's cron pulls it within ~10 min and restarts — unless a trade is open, in which
-case it waits for a later tick (see [04](04-building-and-shipping-the-app.md)). Watch
+The box's cron checks every minute and restarts as soon as the image is built — even
+with a trade open (see [04](04-building-and-shipping-the-app.md)). Watch
 it land via `pnpm box:status` or `/logs`.
 
 ## Updating the box cron scripts
@@ -59,8 +59,8 @@ does not ship them — editing `deploy/box/*` in the repo changes nothing on the
 you copy it across:
 
 ```bash
-scp -i <key.pem> deploy/box/autostop.sh ubuntu@3.108.33.64:/tmp/autostop.sh
-ssh -i <key.pem> ubuntu@3.108.33.64 \
+scp -i <key.pem> deploy/box/autostop.sh ubuntu@13.127.17.18:/tmp/autostop.sh
+ssh -i <key.pem> ubuntu@13.127.17.18 \
   'sudo install -m 755 /tmp/autostop.sh /opt/projectr/autostop.sh && sudo bash -n /opt/projectr/autostop.sh && echo OK'
 ```
 
@@ -75,7 +75,7 @@ sudo AUTOSTOP_GRACE_MIN=45 bash -x /opt/projectr/autostop.sh; tail -5 /opt/proje
 
 - **Browser:** Google sign-in is the norm. The password form is hidden but still live
   at `/login?password=1` — the operator's break-glass path if Google is misconfigured.
-- **SSH:** `ssh -i <key.pem> ubuntu@3.108.33.64`. If it times out, your public IP
+- **SSH:** `ssh -i <key.pem> ubuntu@13.127.17.18`. If it times out, your public IP
   changed — add it to the security group's port-22 inbound rule (AWS console → EC2 →
   Security Groups).
 

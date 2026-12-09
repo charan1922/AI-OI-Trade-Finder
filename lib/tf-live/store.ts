@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 import { prisma } from '@/lib/db';
 import type { TfEndpoint } from '@/lib/tf-live/endpoints';
-import { TF_BOARD_ENDPOINTS_SQL, TF_INDEX_ENDPOINTS_SQL } from '@/lib/tf-live/endpoints';
+import { TF_BOARD_ENDPOINTS, TF_INDEX_ENDPOINTS } from '@/lib/tf-live/endpoints';
 import { parseTfBoard, parseTfIndices } from '@/lib/tf-live/parse';
 
 const SESSION_KEY_ENV = 'TF_LIVE_SESSION_KEY';
@@ -203,19 +203,114 @@ export async function clearTfLiveCaptureHistory(): Promise<void> {
   await prisma.$executeRawUnsafe(`DELETE FROM tf_live_captures`);
 }
 
+/**
+ * UTC bounds of one IST calendar day, as the ISO strings `capturedAt` stores
+ * (`2026-12-08T18:30:00.000Z` … `2026-12-09T18:30:00.000Z`). Add
+ * `capturedAt >= from AND capturedAt < to` next to the existing
+ * `date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?` filter: that function
+ * call cannot use any index, so on its own it walks every row of the table.
+ */
+export function istDayUtcBounds(date: string): { from: string; to: string } {
+  const from = new Date(`${date}T00:00:00+05:30`).toISOString();
+  return { from, to: new Date(new Date(from).getTime() + 24 * 60 * 60 * 1000).toISOString() };
+}
+
+/** One feed's successful captures inside a UTC range, oldest first. Exported so
+ *  scripts/verify-tf-capture-queries.ts asserts the plan of the EXACT text we run. */
+export const TF_DAY_SUCCESSES_SQL = `SELECT id, endpoint, capturedAt, payloadJson FROM tf_live_captures
+        WHERE endpoint = ? AND status = 'success' AND capturedAt >= ? AND capturedAt < ?
+        ORDER BY capturedAt ASC`;
+
+/** One feed's newest successful capture inside a UTC range and at or before an instant. */
+export const TF_NEWEST_SUCCESS_SQL = `SELECT id, endpoint, capturedAt, payloadJson FROM tf_live_captures
+        WHERE endpoint = ? AND status = 'success'
+          AND capturedAt >= ? AND capturedAt < ? AND capturedAt <= ?
+        ORDER BY capturedAt DESC LIMIT 1`;
+
+export interface TfCaptureRow {
+  id: number;
+  endpoint: string;
+  capturedAt: string;
+  payloadJson: string | null;
+}
+
+/**
+ * Successful captures of the given feeds on one IST day, oldest first, WITH payloads.
+ *
+ * One query per feed, merged here. The single `endpoint IN (…) ORDER BY capturedAt`
+ * form made SQLite either scan the whole table or sort every payload, because no
+ * index can deliver two endpoints interleaved by time. Per feed, the composite index
+ * (endpoint, status, capturedAt) serves equality + equality + a capturedAt range with
+ * the rows already in order — it reads one day (~1,000 rows), not the table.
+ * Measured 2026-12-09: the table holds ~33k rows / 1.4 GB, today's slice 996 rows / 29 MB.
+ */
+export async function getTfSuccessesForDate(endpoints: readonly string[], date: string): Promise<TfCaptureRow[]> {
+  await ensureTables();
+  const { from, to } = istDayUtcBounds(date);
+  const merged: TfCaptureRow[] = [];
+  for (const endpoint of endpoints) {
+    const rows = (await prisma.$queryRawUnsafe(TF_DAY_SUCCESSES_SQL, endpoint, from, to)) as TfCaptureRow[];
+    merged.push(...rows);
+  }
+  return merged.sort((a, b) => (a.capturedAt < b.capturedAt ? -1 : a.capturedAt > b.capturedAt ? 1 : a.id - b.id));
+}
+
+/**
+ * The newest successful capture across the given feeds, optionally inside one IST day
+ * and/or at or before an instant. One indexed lookup per feed (newest row of
+ * (endpoint, status, capturedAt), no sort), then the newest of those wins. The old
+ * `endpoint IN (…) ORDER BY capturedAt DESC LIMIT 1` sorted every matching payload.
+ */
+export async function getNewestTfSuccess(
+  endpoints: readonly string[],
+  opts: { date?: string; atOrBefore?: string } = {}
+): Promise<TfCaptureRow | null> {
+  await ensureTables();
+  const bounds = opts.date ? istDayUtcBounds(opts.date) : null;
+  let newest: TfCaptureRow | null = null;
+  for (const endpoint of endpoints) {
+    const rows = (await prisma.$queryRawUnsafe(
+      TF_NEWEST_SUCCESS_SQL,
+      endpoint,
+      bounds?.from ?? '',
+      bounds?.to ?? '9999',
+      // ISO strings compare in time order; '9999' = no upper bound.
+      opts.atOrBefore ?? '9999'
+    )) as TfCaptureRow[];
+    const row = rows[0];
+    if (row && (!newest || row.capturedAt > newest.capturedAt)) newest = row;
+  }
+  return newest;
+}
+
 /** Latest capture per endpoint, for the /tf status panel's headline chips. */
 export async function getLatestTfLiveCaptures(): Promise<
   { endpoint: string; capturedAt: string; status: string; error: string | null }[]
 > {
   await ensureTables();
-  return (await prisma.$queryRawUnsafe(`
-    SELECT endpoint, capturedAt, status, error
-      FROM tf_live_captures c
-     WHERE capturedAt = (
-       SELECT MAX(capturedAt) FROM tf_live_captures c2 WHERE c2.endpoint = c.endpoint
-     )
-     ORDER BY endpoint
-  `)) as { endpoint: string; capturedAt: string; status: string; error: string | null }[];
+  // The old form (`capturedAt = (SELECT MAX(capturedAt) … WHERE c2.endpoint = c.endpoint)`) ran that
+  // subquery once per table row. Here: the distinct feeds (a covering-index scan), then ONE indexed
+  // lookup per feed and status — the newest row of (endpoint, status, capturedAt) — newest wins.
+  // Newest by capturedAt, exactly as before (NOT by id: ids follow insertion order, which a
+  // backfilled or clock-skewed row would break).
+  const feeds = (await prisma.$queryRawUnsafe(
+    `SELECT DISTINCT endpoint FROM tf_live_captures ORDER BY endpoint`
+  )) as { endpoint: string }[];
+  const out: { endpoint: string; capturedAt: string; status: string; error: string | null }[] = [];
+  for (const { endpoint } of feeds) {
+    let newest: { endpoint: string; capturedAt: string; status: string; error: string | null } | null = null;
+    for (const status of ['success', 'error'] as const) {
+      const rows = (await prisma.$queryRawUnsafe(
+        `SELECT endpoint, capturedAt, status, error FROM tf_live_captures
+          WHERE endpoint = ? AND status = ? ORDER BY capturedAt DESC LIMIT 1`,
+        endpoint,
+        status
+      )) as { endpoint: string; capturedAt: string; status: string; error: string | null }[];
+      if (rows[0] && (!newest || rows[0].capturedAt > newest.capturedAt)) newest = rows[0];
+    }
+    if (newest) out.push(newest);
+  }
+  return out;
 }
 
 /** When TradeFinder last served data (any tracked feed), or null. Read by every
@@ -234,15 +329,19 @@ export async function getTfCaptureCountsForDate(
   date: string
 ): Promise<{ endpoint: string; success: number; error: number }[]> {
   await ensureTables();
+  const { from, to } = istDayUtcBounds(date);
   const rows = (await prisma.$queryRawUnsafe(
     `
     SELECT endpoint,
            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success,
            SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error
       FROM tf_live_captures
-     WHERE date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
+     WHERE capturedAt >= ? AND capturedAt < ?
+       AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
      GROUP BY endpoint
   `,
+    from,
+    to,
     date
   )) as { endpoint: string; success: unknown; error: unknown }[];
   // SQLite SUMs arrive as BigInt, which JSON cannot serialize — normalize here.
@@ -254,14 +353,18 @@ export async function getTfCaptureCountsForDate(
 export async function getTfCaptureTimesForDate(endpoints: readonly TfEndpoint[], date: string): Promise<string[]> {
   if (endpoints.length === 0) return [];
   await ensureTables();
+  const { from, to } = istDayUtcBounds(date);
   const rows = (await prisma.$queryRawUnsafe(
     `
     SELECT capturedAt FROM tf_live_captures
      WHERE endpoint IN (${endpoints.map(() => '?').join(', ')}) AND status = 'success'
+       AND capturedAt >= ? AND capturedAt < ?
        AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
      ORDER BY capturedAt ASC
   `,
     ...endpoints,
+    from,
+    to,
     date
   )) as { capturedAt: string }[];
   return rows.map((r) => r.capturedAt);
@@ -293,23 +396,7 @@ export async function getTfLiveCaptureForDate(
   /** ISO time: return the last capture AT OR BEFORE it (the /tf time picker). */
   atOrBefore?: string
 ): Promise<{ capturedAt: string; payload: unknown } | null> {
-  await ensureTables();
-  const rows = (await prisma.$queryRawUnsafe(
-    `
-    SELECT capturedAt, payloadJson
-    FROM tf_live_captures
-    WHERE endpoint = ? AND status = 'success'
-      AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
-      AND capturedAt <= ?
-    ORDER BY capturedAt DESC
-    LIMIT 1
-  `,
-    endpoint,
-    date,
-    // ISO strings compare in time order; '9999' = no upper bound.
-    atOrBefore ?? '9999'
-  )) as { capturedAt: string; payloadJson: string | null }[];
-  const row = rows[0];
+  const row = await getNewestTfSuccess([endpoint], { date, atOrBefore });
   if (!row || !row.payloadJson) return null;
   try {
     return { capturedAt: row.capturedAt, payload: JSON.parse(row.payloadJson) };
@@ -348,15 +435,7 @@ export async function getLatestTfRFactorBySymbol(): Promise<{
   capturedAt: string | null;
   bySymbol: Map<string, TfSymbolQuote>;
 }> {
-  await ensureTables();
-  const rows = (await prisma.$queryRawUnsafe(`
-    SELECT endpoint, capturedAt, payloadJson
-    FROM tf_live_captures
-    WHERE endpoint IN (${TF_BOARD_ENDPOINTS_SQL}) AND status = 'success'
-    ORDER BY capturedAt DESC
-    LIMIT 1
-  `)) as { endpoint: string; capturedAt: string; payloadJson: string | null }[];
-  const row = rows[0];
+  const row = await getNewestTfSuccess(TF_BOARD_ENDPOINTS);
   const bySymbol = new Map<string, TfSymbolQuote>();
   if (!row?.payloadJson) return { capturedAt: null, bySymbol };
 
@@ -383,15 +462,7 @@ export async function getLatestTfDailyIndexValues(): Promise<{
   capturedAt: string | null;
   byIndex: Map<string, number>;
 }> {
-  await ensureTables();
-  const rows = (await prisma.$queryRawUnsafe(`
-    SELECT endpoint, capturedAt, payloadJson
-    FROM tf_live_captures
-    WHERE endpoint IN (${TF_INDEX_ENDPOINTS_SQL}) AND status = 'success'
-    ORDER BY capturedAt DESC
-    LIMIT 1
-  `)) as { endpoint: string; capturedAt: string; payloadJson: string | null }[];
-  const row = rows[0];
+  const row = await getNewestTfSuccess(TF_INDEX_ENDPOINTS);
   const byIndex = new Map<string, number>();
   if (!row?.payloadJson) return { capturedAt: null, byIndex };
 

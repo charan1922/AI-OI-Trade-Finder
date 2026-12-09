@@ -107,6 +107,9 @@ jobs:
       # incident: 263 failures behind a green badge). This bench's first run
       # caught market_pulse having never been captured at all (2026-08-26).
       - run: pnpm exec tsx scripts/verify-tf-ingest.ts
+      # tf_live_captures readers: same answers as the old SQL, and never a table scan or a payload sort
+      # (2026-12-09: /live took 17-60s on a cold box because they were).
+      - run: pnpm exec tsx scripts/verify-tf-capture-queries.ts
       # DB-free checks for the daily fno_stocks ↔ exchange sync: a rename carries
       # its sector (ICICIPRULI → ICICILIFE, 2026-10-23), a name with no known
       # sector is reported and never added on a guess, manual band overrides
@@ -140,6 +143,12 @@ jobs:
       # traffic is isolated and paused after timeouts/429s, while foreground
       # quote traffic remains available for position management.
       - run: pnpm exec tsx scripts/verify-dhan-quote-gate.ts
+      # DB-free, network-free checks for the standalone Dhan TRADING library
+      # (lib/dhan-trade): it imports nothing from the app and calls no data
+      # endpoint; orders are never retried after an ambiguous failure; strict
+      # position/funds parsing (unknown is never flat); RenewToken request shape;
+      # and the thin DhanAdapter bridge + broker factory wiring.
+      - run: pnpm exec tsx scripts/verify-dhan-trade.ts
       # DB-free, network-free checks for the TF Running Race selector (the ONLY
       # candidate source since 2026-08-13) and the trailing stop that replaced
       # the fixed 1:2 target. Both modules are pure, so the money-touching

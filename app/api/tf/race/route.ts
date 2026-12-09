@@ -36,7 +36,7 @@ import { getTfEligibleSectors } from '@/lib/trade-suggest/candidates';
 import type { MarketSideways } from '@/lib/tf-live/market-sideways';
 import { loadMarketSideways } from '@/lib/tf-live/market-sideways-data';
 import { buildRecordedTfContext } from '@/lib/tf-live/context';
-import { getTfLiveCaptureForDate } from '@/lib/tf-live/store';
+import { getTfLiveCaptureForDate, istDayUtcBounds } from '@/lib/tf-live/store';
 import { LIVE_TF_SELECTOR_CONFIG, selectTfCandidates } from '@/lib/tf-live/selector';
 import type { Stretch } from '@/lib/tf-live/stretch';
 import type { TrendShape } from '@/lib/tf-live/trend-shape';
@@ -110,10 +110,15 @@ export async function GET(req: Request) {
 
     const today = todayIST();
     const nowMin = istMinutesNow();
+    // Range on capturedAt so SQLite seeks to today instead of testing date() on every row.
+    const { from: dayFrom, to: dayTo } = istDayUtcBounds(today);
     const latest = (await prisma.$queryRawUnsafe(
       `SELECT MAX(capturedAt) AS t FROM tf_live_captures
         WHERE endpoint IN (${TF_RACE_ENDPOINTS_SQL}) AND status = 'success'
+          AND capturedAt >= ? AND capturedAt < ?
           AND date(datetime(capturedAt,'+5 hours','+30 minutes')) = ?`,
+      dayFrom,
+      dayTo,
       today
     )) as { t: string | null }[];
     const key = `${today}|${latest[0]?.t ?? ''}|${nowMin}`;

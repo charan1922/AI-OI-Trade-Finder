@@ -13,7 +13,7 @@
 // `aws ec2`, and this script needs the AWS CLI configured with an identity that
 // can start/stop the instance (run `aws configure` once; ap-south-1).
 //
-// The instance is resolved by its Elastic IP (3.108.33.64), which stays
+// The instance is resolved by its Elastic IP (13.127.17.18), which stays
 // associated even while the box is stopped — so `box:start` finds it fine. Set
 // PROD_BOX_INSTANCE_ID to skip the lookup, or PROD_BOX_IP / AWS_REGION to point
 // elsewhere.
@@ -26,7 +26,7 @@
 // MANUAL OVERRIDES THE SCHEDULE: `box:start` drops an auto-stop HOLD on the box
 // so it stays up until you run `box:stop` (which clears the hold) — a hand start
 // is never powered off from under you. This needs SSH to the box (key at
-// ~/.ssh/projectr-throwaway.pem, or PROD_BOX_SSH_KEY); if SSH is unavailable the
+// ~/.ssh/projectr.pem, or PROD_BOX_SSH_KEY); if SSH is unavailable the
 // power action still succeeds and the box's own 45-min post-start grace covers
 // the gap. EventBridge's 08:15 start hits the AWS API directly, not this script,
 // so scheduled mornings still auto-stop for cost saving.
@@ -62,7 +62,7 @@ function resolveAwsBin() {
 const AWS_BIN = resolveAwsBin();
 
 const REGION = process.env.AWS_REGION || process.env.PROD_BOX_REGION || 'ap-south-1';
-const IP = process.env.PROD_BOX_IP || '3.108.33.64';
+const IP = process.env.PROD_BOX_IP || '13.127.17.18';
 const HEALTH_URL = process.env.PROD_BOX_URL || 'https://charan-projectr.duckdns.org/login';
 const cmd = (process.argv[2] || '').toLowerCase();
 const FORCE = process.argv.includes('--force');
@@ -71,7 +71,7 @@ const FORCE = process.argv.includes('--force');
 // the key is missing or SSH fails, power control still works — the hold is a
 // best-effort override on top of the 45-min post-start grace.
 const SSH_USER = process.env.PROD_BOX_SSH_USER || 'ubuntu';
-const SSH_KEY = process.env.PROD_BOX_SSH_KEY || join(homedir(), '.ssh', 'projectr-throwaway.pem');
+const SSH_KEY = process.env.PROD_BOX_SSH_KEY || join(homedir(), '.ssh', 'projectr.pem');
 const HOLD_PATH = '/opt/projectr/autostop.hold';
 
 /**
