@@ -29,7 +29,7 @@ but not *this* system's specific wiring. Read in order or jump to what you need.
 **In one paragraph:** one always-on EC2 instance (*"the box"*) runs the app behind
 Caddy (HTTPS). A push to the `prod` branch makes GitHub Actions build a Docker image
 and push it to ghcr.io; a cron on the box pulls the new image and restarts itself
-(unless a trade is open). The app also runs the whole trading loop **headlessly** —
+(immediately, even with a trade open). The app also runs the whole trading loop **headlessly** —
 market capture, auto-trade, position management — with no browser open.
 
 ---
@@ -74,7 +74,7 @@ here disagrees with the box, the box is authoritative. Everything in the repo (t
 | Thing | Value |
 |---|---|
 | Public URL | `https://charan-projectr.duckdns.org` |
-| Elastic IP | `3.108.33.64` (registered at Fyers — never release) |
+| Elastic IP | `13.127.17.18` (registered at Fyers — never release) |
 | Instance | EC2 `t3.small`, region `ap-south-1` |
 | Image | `ghcr.io/charan1922/project-r-simulator:latest` |
 | Container | `projectr` |

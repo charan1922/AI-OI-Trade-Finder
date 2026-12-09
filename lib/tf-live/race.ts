@@ -11,8 +11,8 @@
  * than two captures exist inside the window, there is no race to show, and
  * this says so rather than inventing a rank from a single data point.
  */
-import { prisma } from '@/lib/db';
-import { TF_INDEX_ENDPOINTS_SQL, TF_RACE_ENDPOINTS_SQL } from '@/lib/tf-live/endpoints';
+import { TF_INDEX_ENDPOINTS, TF_RACE_ENDPOINTS } from '@/lib/tf-live/endpoints';
+import { getNewestTfSuccess, getTfSuccessesForDate } from '@/lib/tf-live/store';
 import { parseTfBoard as parseBoardCapture, parseTfIndices } from '@/lib/tf-live/parse';
 
 /**
@@ -197,16 +197,7 @@ function minutesIST(iso: string): number {
  * both see byte-identical boards.
  */
 export async function getTfBoardsForDate(date: string): Promise<TfBoardAt[]> {
-  const captures = (await prisma.$queryRawUnsafe(
-    `
-    SELECT endpoint, capturedAt, payloadJson
-    FROM tf_live_captures
-    WHERE endpoint IN (${TF_RACE_ENDPOINTS_SQL}) AND status = 'success'
-      AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
-    ORDER BY capturedAt ASC
-  `,
-    date
-  )) as { endpoint: string; capturedAt: string; payloadJson: string | null }[];
+  const captures = await getTfSuccessesForDate(TF_RACE_ENDPOINTS, date);
 
   const boards: TfBoardAt[] = [];
   for (const capture of raceCaptures(captures)) {
@@ -414,16 +405,7 @@ export async function getTfRaceForWindow(date: string, maxRank = 20, limit = 20)
     climbHistory: [],
   };
 
-  const captures = (await prisma.$queryRawUnsafe(
-    `
-    SELECT id, endpoint, capturedAt, payloadJson
-    FROM tf_live_captures
-    WHERE endpoint IN (${TF_RACE_ENDPOINTS_SQL}) AND status = 'success'
-      AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
-    ORDER BY capturedAt ASC
-  `,
-    date
-  )) as { id: number; endpoint: string; capturedAt: string; payloadJson: string | null }[];
+  const captures = await getTfSuccessesForDate(TF_RACE_ENDPOINTS, date);
 
   const rawWindow = raceCaptures(captures).filter((c) => {
     const min = minutesIST(c.capturedAt);
@@ -568,14 +550,7 @@ export interface TfSectorRow {
  */
 export async function getTfSectorBoard(date: string): Promise<{ capturedAt: string | null; rows: TfSectorRow[] }> {
   try {
-    const rows = (await prisma.$queryRawUnsafe(
-      `SELECT endpoint, capturedAt, payloadJson FROM tf_live_captures
-       WHERE endpoint IN (${TF_INDEX_ENDPOINTS_SQL}) AND status = 'success'
-         AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
-       ORDER BY capturedAt DESC LIMIT 1`,
-      date
-    )) as { endpoint: string; capturedAt: string; payloadJson: string | null }[];
-    const row = rows[0];
+    const row = await getNewestTfSuccess(TF_INDEX_ENDPOINTS, { date });
     if (!row?.payloadJson) return { capturedAt: null, rows: [] };
     const parsed = parseTfIndices(row.endpoint, JSON.parse(row.payloadJson))
       .filter((r) => r.value != null)

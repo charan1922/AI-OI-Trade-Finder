@@ -36,8 +36,8 @@
  * board is a normal state, and a consumer that ignores the age would quietly
  * rank today's trades on a two-hour-old picture.
  */
-import { prisma } from '@/lib/db';
-import { TF_BOARD_ENDPOINTS_SQL } from '@/lib/tf-live/endpoints';
+import { getNewestTfSuccess } from '@/lib/tf-live/store';
+import { TF_BOARD_ENDPOINTS } from '@/lib/tf-live/endpoints';
 import { parseTfBoard } from '@/lib/tf-live/parse';
 
 export interface TfSymbolSnapshot {
@@ -95,26 +95,15 @@ export async function getTfSnapshot(date: string, asOfMs: number = Date.now()): 
     };
   }
 
-  let rows: { endpoint: string; capturedAt: string; payloadJson: string | null }[] = [];
+  let row: { endpoint: string; capturedAt: string; payloadJson: string | null } | null = null;
   try {
-    rows = (await prisma.$queryRawUnsafe(
-      `
-      SELECT endpoint, capturedAt, payloadJson
-      FROM tf_live_captures
-      WHERE endpoint IN (${TF_BOARD_ENDPOINTS_SQL}) AND status = 'success'
-        AND date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?
-      ORDER BY capturedAt DESC
-      LIMIT 1
-    `,
-      date
-    )) as { endpoint: string; capturedAt: string; payloadJson: string | null }[];
+    row = await getNewestTfSuccess(TF_BOARD_ENDPOINTS, { date });
   } catch {
     // The table may not exist yet on a box that has never run the collector.
     // Missing TF data must never break a scan.
     return EMPTY(date);
   }
 
-  const row = rows[0];
   if (!row?.payloadJson) return EMPTY(date);
 
   let parsed: unknown;

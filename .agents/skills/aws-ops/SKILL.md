@@ -14,21 +14,20 @@ operational reference for things done frequently.
 > re-derive them with the snippets in that file). Never paste real IDs, keys, or
 > passwords back into this file or any committed doc.
 
-## Key facts (confirmed 2026-07-17)
+## Key facts (moved to the new AWS account 2026-12-09: CLI profile `oi-app`, instance `projectr-app`, TF worker merged onto this box)
 
 | Thing | Value |
 |---|---|
 | EC2 instance id | `$BOX_INSTANCE_ID` |
 | Type / region | `t3.small` / `ap-south-1` (Mumbai) |
-| Elastic IP | `3.108.33.64` — permanent, whitelisted at Fyers. **Never release it.** |
+| Elastic IP | `13.127.17.18` — permanent, whitelisted at Fyers. **Never release it.** |
 | Public URL | `https://charan-projectr.duckdns.org` (Caddy → app :5001; TLS via DuckDNS + Let's Encrypt) |
 | Docker container | `projectr` |
 | Image (hardcoded) | `ghcr.io/charan1922/project-r-simulator:latest` — name is fixed in CI, **independent of the GitHub repo name** (repo was renamed to `AI-OI-Trade-Finder`; image name unchanged so deploys keep working) |
 | On-box dir | `/opt/projectr/` — `auto-deploy.sh` (root cron `*/10`), `autostop.sh` (root cron `5,15,25,35,45,55`), `checkopen.js` (open-position guard), `checkshutdown.js` (AUTO_SHUTDOWN toggle reader), `deploy.log`, `autostop.log` |
-| SSH | `ubuntu@3.108.33.64`, key `~/.ssh/projectr-throwaway.pem` (port 22 is IP-allowlisted). `sudo` is passwordless. |
+| SSH | `ubuntu@13.127.17.18`, key `~/.ssh/projectr.pem` (port 22 is IP-allowlisted). `sudo` is passwordless. |
 | Security group | `$BOX_SG_ID` (the port-22 allowlist lives here) |
-| Scheduler IAM role | `ProjectR-BoxScheduler` — least-privilege: `ec2:StartInstances` on this one instance only |
-| Start schedule | EventBridge `projectr-start-box-weekday-0815-ist` (region `ap-south-1`) |
+| Start schedule | **None since 2026-12-09** (EventBridge timer deleted with the old account). Keep `AUTO_SHUTDOWN` OFF — a stopped box cannot start itself. |
 | Shutdown behavior | `stop` (verified) — so `shutdown -h now` STOPS the box, never terminates it |
 
 ## AWS CLI on this Windows machine (PATH gotcha)
@@ -156,11 +155,11 @@ aws ec2 authorize-security-group-ingress --region ap-south-1 \
 stale rules accumulate; list them with
 `aws ec2 describe-security-group-rules --region ap-south-1 --filters Name=group-id,Values=$BOX_SG_ID`.
 Note the auto on/off does NOT depend on SSH — only hands-on box work does.
-`ssh -i "$USERPROFILE/.ssh/projectr-throwaway.pem" -o StrictHostKeyChecking=accept-new ubuntu@3.108.33.64 "<cmd>"`
+`ssh -i "$USERPROFILE/.ssh/projectr.pem" -o StrictHostKeyChecking=accept-new ubuntu@13.127.17.18 "<cmd>"`
 
 ## Safety rules (do not violate)
 
-- **Never release/disassociate the Elastic IP** `3.108.33.64` — it's the Fyers-whitelisted algo IP.
+- **Never release/disassociate the Elastic IP** `13.127.17.18` — it's the Fyers-whitelisted algo IP.
 - **Never `prisma db push --accept-data-loss`** against prod — six raw-SQL runtime
   tables (`bhavcopy_*_expiry`, `market_holidays`, `trade_commentary`, `auto_trades`, …)
   aren't in `schema.prisma` and would be dropped.
