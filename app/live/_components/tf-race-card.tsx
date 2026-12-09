@@ -659,7 +659,7 @@ function TakeRow({ r, date, canHover }: { r: TfBoardRow; date: string; canHover:
       {r.takeDoor === 'order-block' && r.obDoor?.item && (
         <p className="mt-0.5 text-[10px] leading-snug text-foreground">{r.obDoor.item.call}</p>
       )}
-      {tap && open && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} className="mt-1" />}
+      {tap && open && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} showFootnote={false} showSummary={false} className="mt-1" />}
     </div>
   );
 }
@@ -706,7 +706,7 @@ function WatchRow({ r, dim = false, date, canHover = false }: { r: TfBoardRow; d
         </span>
       </button>
       {open && <Details r={r} />}
-      {open && date && !canHover && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} className="mt-1" />}
+      {open && date && !canHover && <OrderBlockChart symbol={r.symbol} date={date} {...obProps(r.side, date)} showFootnote={false} showSummary={false} className="mt-1" />}
     </div>
   );
 }
