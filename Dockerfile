@@ -35,36 +35,12 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
-# Chromium for the TradeFinder relay, fetched HERE — after the lockfile install,
-# BEFORE any source is copied — so this ~150MB download is a layer keyed on the
-# lockfile alone and is reused by every build that doesn't change dependencies.
-#
-# It used to run in the runtime stage AFTER `COPY --from=builder /app ./`. That
-# copy changes on every commit, so the layer behind it was invalidated on every
-# commit and Chromium was re-downloaded on EVERY build (operator, 2026-08-11).
-# GHA layer caching was already configured in the workflow and could do nothing
-# about it: cache lookups stop at the first changed layer.
-#
-# PLAYWRIGHT_BROWSERS_PATH pins the download to a fixed, stage-independent
-# location so the runtime stage can copy exactly this directory. Without it the
-# browsers land in a per-user cache (~/.cache/ms-playwright) that differs
-# between stages. `/ms-playwright` is Playwright's own convention — their
-# official image sets exactly this. The SAME env var must be set at runtime or
-# Playwright looks in the default location and reports the browser as missing.
-#
-# WHY `pnpm exec` (the lockfile's version) and not a pinned npx here: Playwright
-# locates its browser by an exact revision-stamped directory name
-# (chromium-<revision>), so the binary MUST come from the same Playwright version
-# that ends up in runtime's node_modules. A mismatch is not caught at build time —
-# it surfaces as "Executable doesn't exist at …" when the relay first launches, on
-# the box, mid-session. Using the lockfile's own binary, in a layer keyed on that
-# lockfile, makes a version bump invalidate this layer automatically.
-#
-# `install chromium` also lays down chromium_headless_shell-* and ffmpeg-* plus
-# the .links bookkeeping dir, which is why the runtime stage copies the WHOLE
-# directory rather than a single browser folder.
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN pnpm exec playwright install chromium
+# No browser in this image (2026-12-10). Chromium for the TradeFinder capture
+# runs ONLY in the tf-worker systemd service on the host, which has its own
+# Playwright and Chromium in /opt/tf-worker (deploy/tf-worker/README.md). The app
+# never launches a browser (lib/tf-live/browser.ts only tracks the worker), so the
+# ~680MB /ms-playwright copy plus Chromium's OS libraries were dead weight on
+# every build and pull.
 
 # Source + build. No secrets are needed at build time — lib/env.ts treats every
 # var as optional, and the pages are client-rendered.
@@ -94,26 +70,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 WORKDIR /app
 
-# ── Chromium's OS shared libraries (nss, atk, gbm, fonts, …) ──────────────────
-# BEFORE the app copy, so this apt layer caches too. `install-deps` installs ONLY
-# the OS packages — it downloads no browser — and the version is pinned so the
-# layer key is a literal string that changes only when we bump it deliberately.
-# scripts/verify-dependency-hygiene.ts is not enough here (the Dockerfile is not
-# TypeScript), so scripts/verify-playwright-pin.ts fails CI if this version drifts
-# from the lockfile — a mismatch would install libs for one Chromium and copy a
-# different one in below.
-# npm itself is deleted at the end: this `npx` is its last use (pnpm was installed
-# above and runs standalone), and the bundled npm carried tar@7.5.22 — 22 HIGH CVEs
-# in Trivy 2026-12-09 — for a tool nothing at runtime calls.
-RUN npx --yes playwright@1.64.1 install-deps chromium \
-  && rm -rf /var/lib/apt/lists/* /root/.npm \
-  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
-
-# The browser binary itself, lifted from the builder's cached layer rather than
-# re-downloaded. Must land on the same PLAYWRIGHT_BROWSERS_PATH the builder used,
-# and that env var must persist into the running container.
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-COPY --from=builder /ms-playwright /ms-playwright
+# npm is deleted: nothing at runtime calls it (pnpm, installed above, runs
+# standalone), and the bundled npm carried tar@7.5.22 — 22 HIGH CVEs in Trivy
+# 2026-12-09.
+RUN rm -rf /root/.npm /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # The whole built working tree from the builder: node_modules (compiled .node
 # binaries + the generated Prisma client), .next, source, and the package files.
