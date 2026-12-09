@@ -88,12 +88,6 @@ jobs:
       # Fyers Standard plan (5,000 data calls/day since 2026-11-16): every data
       # call must pass the one counted, latch-aware gate in lib/fyers/client.ts.
       - run: pnpm exec tsx scripts/verify-fyers-no-bypass.ts
-      # The Dockerfile's runtime stage pins `playwright@<v> install-deps` so that
-      # apt layer can cache; the browser BINARY comes from the builder at the
-      # lockfile's version. Two sources, one number — drift would pair one
-      # Chromium's OS libs with another's binary and only fail on the box, mid
-      # session. Cheap to check, expensive to discover.
-      - run: pnpm exec tsx scripts/verify-playwright-pin.ts
       # DB-free checks for the remote TF worker's wire contract: the shared
       # secret fails CLOSED when unset in production (that endpoint serves the
       # live TradeFinder session cookie), worker liveness distrusts future

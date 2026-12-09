@@ -43,7 +43,7 @@ import { todayIST } from '@/lib/market-data';
 import { getFyersCandles, fyersBucketFor } from '@/lib/fyers/candle-store';
 
 const TAG = '[AutoTradeExec]';
-import { BrokerSubmissionError, correlationIdForOrder } from './brokers/adapter';
+import { BrokerSubmissionError, correlationIdForOrder, isRealBrokerId } from './brokers/adapter';
 import type { BrokerPositionRead, OrderState, RecoveredOrder } from './brokers/adapter';
 
 // Re-export: the tag derivation moved to brokers/adapter.ts (the store persists
@@ -148,7 +148,7 @@ async function applyEntryFill(orderId: number, trade: AutoTrade, fill: number): 
   // Start tracking the exact option as soon as FYERS confirms the fill. This
   // avoids waiting for the next 5-second guard tick before the event-driven
   // target path becomes active. Best-effort and off the fill-booking path.
-  if (trade.broker === 'fyers') {
+  if (isRealBrokerId(trade.broker)) {
     void Promise.all([import('./fyers-pnl-stream'), getOpenTrades()])
       .then(([stream, openTrades]) => stream.syncFyersPnlStream(openTrades))
       .catch((err) => console.warn(`${TAG} P&L stream post-fill sync failed: ${(err as Error).message}`));

@@ -174,6 +174,17 @@ export function parseFiniteNumber(row: Record<string, unknown>, fields: string[]
   return null;
 }
 
+/**
+ * Positions held at a REAL venue (Fyers or Dhan, not the paper simulator). The
+ * live bid/P&L stream and its event-driven target exit are Fyers MARKET DATA
+ * keyed on the option contract — they do not care which broker holds the
+ * position, so every real-venue trade gets them. Filtering on 'fyers' alone
+ * left a Dhan trade with no live profit and no fast target path.
+ */
+export function isRealBrokerId(id: string): boolean {
+  return id === 'fyers' || id === 'dhan';
+}
+
 export interface BrokerAdapter {
   readonly id: 'paper' | 'fyers' | 'dhan';
   getFunds(): Promise<BrokerFunds>;

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fyersDataSocket, type FyersDataSocketInstance } from 'fyers-api-v3';
 import { fyersAppId, getFyersAccessToken } from '@/lib/fyers/auth';
+import { isRealBrokerId } from './brokers/adapter';
 import { toFyersOptionSymbol } from './brokers/fyers-adapter';
 import { isFullPositionBidCovered } from './backstops';
 import { exitTrade } from './execution';
@@ -588,7 +589,7 @@ export function syncFyersPnlStream(openTrades: readonly AutoTrade[]): Promise<vo
   const run = async (): Promise<void> => {
     const next = new Map<string, TrackedTrade>();
     for (const trade of openTrades) {
-      if (trade.broker !== 'fyers' || trade.entryFillPremium == null) continue;
+      if (!isRealBrokerId(trade.broker) || trade.entryFillPremium == null) continue;
       const optionSymbol = toFyersOptionSymbol(trade);
       next.set(optionSymbol, { trade, optionSymbol });
     }
