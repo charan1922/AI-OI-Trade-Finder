@@ -235,6 +235,13 @@ async function main(): Promise<void> {
   const s = { broker: 'dhan' } as never;
   check('factory: live on dhan → dhan, paper stays paper', getExecutionAdapter(s, 'live').id === 'dhan' && getExecutionAdapter(s, 'paper').id === 'paper');
 
+  // ── 10. Live P&L stream covers Dhan trades too (it is Fyers market data) ──
+  const { isRealBrokerId } = await import('../lib/auto-trade/brokers/adapter');
+  check('live stream tracks fyers AND dhan trades, never paper', isRealBrokerId('fyers') && isRealBrokerId('dhan') && !isRealBrokerId('paper'));
+  const streamSrc = readFileSync(path.join(process.cwd(), 'lib', 'auto-trade', 'fyers-pnl-stream.ts'), 'utf8');
+  const execSrc = readFileSync(path.join(process.cwd(), 'lib', 'auto-trade', 'execution.ts'), 'utf8');
+  check('stream sync and post-fill sync both use the shared predicate (no hard-coded fyers)', streamSrc.includes('isRealBrokerId(trade.broker)') && execSrc.includes('isRealBrokerId(trade.broker)') && !/trade\.broker\s*[!=]==\s*'fyers'/.test(streamSrc + execSrc));
+
   if (failures > 0) {
     console.error(`\n${failures} check(s) FAILED`);
     process.exit(1);
