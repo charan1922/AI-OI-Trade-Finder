@@ -13,7 +13,7 @@
  * capturedAt is the bucket time (the server API doesn't expose the original).
  *
  * Run:  npx tsx scripts/import-server-day.ts --date=2026-07-10 \
- *         [--base=https://project-r-simulator-production.up.railway.app]
+ *         [--base=https://charan-projectr.duckdns.org]
  * Uses APP_PASSWORD from .env.local for the basic-auth gate.
  */
 import Database from 'better-sqlite3';
@@ -22,7 +22,7 @@ process.loadEnvFile('.env.local');
 
 const arg = (k: string, d: string): string => process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d;
 const DATE = arg('date', '2026-07-10');
-const BASE = arg('base', 'https://project-r-simulator-production.up.railway.app');
+const BASE = arg('base', 'https://charan-projectr.duckdns.org');
 const PASS = process.env.APP_PASSWORD ?? '';
 const auth = `Basic ${Buffer.from(`x:${PASS}`).toString('base64')}`;
 

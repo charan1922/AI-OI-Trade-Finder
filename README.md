@@ -111,9 +111,6 @@ pnpm box:start      # power the box on
 pnpm box:stop       # power it off
 ```
 
-> The legacy Railway deploy is fully decommissioned. `DEPLOY.md` is kept only as
-> historical reference for that setup; AWS is the source of truth.
-
 ## Notes
 
 - **Broker separation**: the autonomous 5-min equity/futures candle recorder uses **Fyers**; Dhan supplies live market/option quotes and broker order state. Calls stay behind their shared account-level gates; do not bypass them.

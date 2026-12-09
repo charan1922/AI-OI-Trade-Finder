@@ -28,7 +28,7 @@ and rollback control must be implemented and reviewed together.
 
 If the evidence is sufficient, implement capped-live first while keeping sector-live
 OFF. Preserve entry safety, exits, position guards, reconciliation, and square-off.
-Use AWS as the production environment; Railway is not used.
+Use AWS as the production environment.
 ```
 
 ## Quick current-state summary

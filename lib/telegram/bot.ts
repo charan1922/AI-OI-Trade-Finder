@@ -269,7 +269,7 @@ export function verifyWebhookSecret(requestSecret: string | null): boolean {
   if (!expected) {
     // Commands can approve orders and change trading mode. A production
     // webhook without its shared secret must fail closed.
-    return env.NODE_ENV !== 'production' && !process.env.RAILWAY_ENVIRONMENT_NAME;
+    return env.NODE_ENV !== 'production';
   }
   return requestSecret === expected;
 }

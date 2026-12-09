@@ -9,8 +9,6 @@
 - Deployment source: a push/merge to the `prod` branch
 - AWS box deployment: guarded pull/restart from `/opt/projectr/auto-deploy.sh`
 
-Railway is not used for this production application. A Railway status visible on a
-GitHub commit is a leftover integration and is not the deployment source of truth.
 
 ## Where to inspect the feature
 

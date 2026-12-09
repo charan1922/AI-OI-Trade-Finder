@@ -1,6 +1,6 @@
 /**
  * IST helpers — single source of truth for Asia/Kolkata time on a UTC server
- * (Railway runs UTC; all market-hour logic needs IST). Every call site that
+ * (the server runs UTC; all market-hour logic needs IST). Every call site that
  * previously computed `new Date(Date.now() + (330 + offset) * 60_000)` should
  * import from here instead.
  */

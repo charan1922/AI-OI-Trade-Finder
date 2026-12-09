@@ -37,7 +37,7 @@ market capture, auto-trade, position management — with no browser open.
 ## Why this exists at all
 
 SEBI requires automated trading from **one fixed IP**, registered with the broker.
-Railway's egress IP wasn't stable, so we moved to EC2 with an **Elastic IP** we
+The previous host's egress IP wasn't stable, so we moved to EC2 with an **Elastic IP** we
 control and whitelisted at Fyers. That single constraint drove the whole move.
 Details in [01](01-why-we-moved-to-aws.md).
 

@@ -84,7 +84,7 @@ gain. Re-run it after any future prompt edit.
 1. **Live verification on the next trading day** — the dry-run uses synthetic
    scans; re-run `eval-commentary.ts` on the first real rows generated with the
    new prompt (and eyeball the decisiveness on /trade-commentary).
-2. The production instance (Railway) runs the old prompt until redeployed.
+2. The production instance (the AWS box) runs the old prompt until redeployed.
 3. Investigate the early-rows `picksJson = []` mismatch in
    `lib/ai-commentary/run.ts`/`store.ts` (why did buildPicks yield nothing at
    10:22 when the same scan reported 2 picks?).

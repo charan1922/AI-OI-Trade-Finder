@@ -16,7 +16,7 @@ export interface CandidateSnapshot {
   prioritySymbols: string[];
 }
 
-/** Loopback base for server-side self-fetches inside the Railway container. */
+/** Loopback base for server-side self-fetches inside the container. */
 export function internalOrigin(): string {
   return `http://127.0.0.1:${process.env.PORT ?? '5001'}`;
 }

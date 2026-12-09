@@ -61,12 +61,11 @@ const MASTER_CATCH_UP_RETRY_MS = 60 * 60_000;
  * True on the ONE deployed server that owns the autonomous jobs — the
  * market-hours scan/auto-trade capture, the nightly EOD bhavcopy sync, and the
  * evening scorecard. Provider-agnostic: set AUTONOMOUS_SERVER=true on the live
- * host (self-hosted box or any VM). The legacy Railway signal is still honored
- * so a Railway deploy keeps working through the migration. Dev laptops set
- * neither, so they never fire autonomous trading (candles/warm-up still run).
+ * host (self-hosted box or any VM). Dev laptops leave it unset, so they never
+ * fire autonomous trading (candles/warm-up still run).
  */
 function isAutonomousServer(): boolean {
-  return process.env.AUTONOMOUS_SERVER === 'true' || Boolean(process.env.RAILWAY_ENVIRONMENT_NAME);
+  return process.env.AUTONOMOUS_SERVER === 'true';
 }
 
 /** True only when history contains a usable bar at the required bucket. */
@@ -754,7 +753,7 @@ async function getPrioritySymbols(
 
 /**
  * In-process market-data capture, replacing the external scan/bhavcopy cron
- * (Railway-only, no GitHub Actions). Runs the trade-suggest scan every cycle
+ * (no GitHub Actions). Runs the trade-suggest scan every cycle
  * (records `oi_intraday` urgency + persists picks; self-limits picks to the
  * 09:40–11:00 window) and syncs EOD bhavcopy once a day. Best-effort — any
  * failure is logged and swallowed so the recorder is never affected.
@@ -1138,7 +1137,7 @@ export function inWarmupClockWindow(ist: Date): boolean {
  * instantly while it's valid, so every tick in the window is a FREE retry after
  * a transient failure (7 attempts, 5 min apart — comfortably over Dhan's ~2-min
  * generation limit). One provider failing never blocks the other. Runs in every
- * environment (not Railway-gated): the calls are idempotent and dev needs the
+ * environment (not host-gated): the calls are idempotent and dev needs the
  * same tokens anyway. Never throws to the poller.
  *
  * `force` (the poller route's 'warm-tokens' action) bypasses the day/window

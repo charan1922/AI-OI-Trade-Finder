@@ -32,7 +32,7 @@ collide with the box's broker session.
 
 | Setting | Box | Laptop | Effect |
 |---|---|---|---|
-| `AUTONOMOUS_SERVER` | `true` | unset | Enables the headless jobs ([06](06-jobs-that-run-by-themselves.md)). Provider-agnostic; replaced the old `RAILWAY_ENVIRONMENT_NAME` gate. |
+| `AUTONOMOUS_SERVER` | `true` | unset | Enables the headless jobs ([06](06-jobs-that-run-by-themselves.md)). Provider-agnostic. |
 | `AUTO_TRADE_LIVE_ENABLED` | `true` | unset | Key #1 of the two-key live rule (below). |
 | `FYERS_POLLER_DISABLED` | unset | `true` | Laptop never runs the market loop → never trades the live account. |
 | `APP_PASSWORD` | set | set (same) | Operator/admin login; also HTTP Basic for server-to-self + tooling. |

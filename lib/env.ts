@@ -54,7 +54,7 @@ const envSchema = z.object({
   AUTH_GOOGLE_SECRET: z.string().optional(),
   AUTH_SECRET: z.string().optional(),
   // REQUIRED IN PRODUCTION: the app's public origin, e.g.
-  // https://project-r-simulator-production.up.railway.app — behind Railway's
+  // https://charan-projectr.duckdns.org — behind the reverse
   // proxy the request URL shows the internal bind address (0.0.0.0:5001), so
   // without this Auth.js sends Google an insecure/IP redirect_uri and Google
   // blocks the sign-in with "invalid_request" (seen live 2026-07-12).
@@ -74,7 +74,7 @@ const envSchema = z.object({
   // Set 'true' on a DEV machine to stop the local Fyers poller entirely.
   // Local + prod pollers share one Fyers account: their 5-min bursts collide
   // and eat prod's rate limit ("request limit reached" on the background
-  // tail). Prod (Railway) must never set this.
+  // tail). Prod must never set this.
   FYERS_POLLER_DISABLED: z.string().optional(),
   // Optional webhook for auto-trade alerts (lib/auto-trade/alerts.ts).
   // Telegram example: https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>

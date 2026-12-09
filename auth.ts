@@ -29,7 +29,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     // Match the password-cookie session length (lib/auth/session.ts).
     maxAge: 7 * 24 * 60 * 60,
   },
-  // Behind Railway's proxy the Host header is forwarded — trust it (the proxy
+  // Behind the reverse proxy (Caddy) the Host header is forwarded — trust it (the proxy
   // gate itself is ours, so this does not weaken auth).
   trustHost: true,
   pages: {
