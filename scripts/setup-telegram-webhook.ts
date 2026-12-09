@@ -4,7 +4,7 @@
  *
  * Run:   npx tsx scripts/setup-telegram-webhook.ts [URL]
  *
- * If URL is omitted, defaults to the production Railway origin.
+ * If URL is omitted, defaults to the production origin.
  * Requires TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET
  * in .env or environment.
  */
@@ -12,7 +12,7 @@
 import { setWebhook, deleteWebhook, getWebhookInfo, isTelegramConfigured } from '../lib/telegram/bot';
 import { env } from '../lib/env';
 
-const PRODUCTION_ORIGIN = 'https://project-r-simulator-production.up.railway.app';
+const PRODUCTION_ORIGIN = 'https://charan-projectr.duckdns.org';
 
 async function main() {
   const args = process.argv.slice(2);

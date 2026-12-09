@@ -132,7 +132,7 @@ IST math correct on any server TZ (offset-shift idiom; IST has no DST); NaN fail
 5. **"20 sessions retained"** — true for candles/ranks; false for `oi_intraday` (unbounded) — and stale comments claiming "today-only" retention actively misled the closing-snapshot code into refusing to read data that exists.
 6. **"34-check bench proves the gates"** — strong on pure gates/settings/store; zero coverage of reconciliation, ambiguity classification, partial fills, correlation recovery, guard exit paths, approval TTL — i.e., none of the failure modes found in this audit are benched.
 7. **Curriculum numbers vs shipped defaults** — trades/day, capital cap, loss halt, spread limit all differ (Part 1.2); the curriculum should be regenerated from config or the config restored to the documented contract.
-8. **Operational maturity** — no backups, no uptime/dead-man alerting, no restart supervision documented, 7-day local-only logs, Sentry unwired, two-DB drift with only 2 real migrations, Railway-vs-AWS doc contradiction.
+8. **Operational maturity** — no backups, no uptime/dead-man alerting, no restart supervision documented, 7-day local-only logs, Sentry unwired, two-DB drift with only 2 real migrations.
 
 ---
 

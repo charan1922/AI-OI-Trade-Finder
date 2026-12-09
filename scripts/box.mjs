@@ -1,8 +1,7 @@
 // scripts/box.mjs
 //
 // Manual power control for the self-hosted AWS prod box (see memory:
-// aws-box-is-prod). Railway is gone; this replaces the old `server:up/down`
-// scripts that scaled the dead Railway service.
+// aws-box-is-prod).
 //
 //   pnpm box:start    → power the EC2 instance ON  (aws ec2 start-instances)
 //   pnpm box:stop     → power it OFF               (aws ec2 stop-instances)

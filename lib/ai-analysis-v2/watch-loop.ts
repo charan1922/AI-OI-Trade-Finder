@@ -68,7 +68,7 @@ function state(): LoopState {
 
 /** Mirrors the poller's gate (lib/fyers/poller.ts) — dev laptops never run autonomous jobs. */
 function isAutonomousServer(): boolean {
-  return process.env.AUTONOMOUS_SERVER === 'true' || Boolean(process.env.RAILWAY_ENVIRONMENT_NAME);
+  return process.env.AUTONOMOUS_SERVER === 'true';
 }
 
 async function traderBusy(): Promise<boolean> {

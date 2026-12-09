@@ -1,7 +1,7 @@
 /**
  * Lightweight alerting for critical auto-trade events — sends to a Telegram
  * bot (or any webhook) so the operator sees real-time notifications without
- * checking Railway logs. Best-effort: a failure here never blocks the engine.
+ * checking the server logs. Best-effort: a failure here never blocks the engine.
  *
  * Alert routing (first match wins):
  *   1. If TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set → use the native

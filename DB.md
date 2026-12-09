@@ -10,8 +10,8 @@ There are **two separate SQLite files**, and they do NOT sync automatically:
 
 | | Local dev DB | Deployed (server) DB |
 |---|---|---|
-| Path | `data/project-r.db` (your machine) | `/app/data/project-r.db` (Railway volume) |
-| Written by | `pnpm dev` on your machine | the live Railway service (poller, scans, bhavcopy) |
+| Path | `data/project-r.db` (your machine) | `/app/data/project-r.db` in the container = `/opt/projectr/data/project-r.db` on the AWS box |
+| Written by | `pnpm dev` on your machine | the live AWS box (poller, scans, bhavcopy) |
 | Role after go-live | scratch / development | **source of truth** — holds accumulated live data |
 
 They are files, not branches — there is **no merge / no git conflict**. The DB
@@ -25,13 +25,18 @@ is gitignored and never in a commit. What you commit is the **schema**
 
 ## Always back up the server DB before any risky change
 
-Download the live volume DB to your machine (service must be up):
+Two ways (the box must be up):
 
 ```bash
-railway volume files -v <volume-id> download /project-r.db ./backup-$(date +%F).db
+# 1. A full clone onto your machine (HTTPS, read-only on the box; replaces your local DB — copy it first if it matters)
+pnpm db:pull-prod:full
+
+# 2. A consistent copy ON the box (safe while the app runs; SQLite backup API)
+ssh -i ~/.ssh/projectr.pem ubuntu@13.127.17.18 \
+  'sudo docker exec -w /app projectr node -e "const D=require(\"better-sqlite3\");new D(\"/app/data/project-r.db\",{readonly:true}).backup(\"/app/data/backups/pre-change.db\").then(()=>console.log(\"ok\"))"'
 ```
 
-Keep that file. If anything goes wrong, you can re-upload it (see "Push local →
+Keep that file. If anything goes wrong, you can put it back (see "Push local →
 server" below). This is your undo button.
 
 ## Schema changes (adding a column / table to a Prisma model)
@@ -65,9 +70,8 @@ server step — deploy the code and it self-creates.
 3. **Back up the server DB** (above), then apply the SQL to it via `prisma db
    execute` inside the container (it runs raw SQL, does NOT drop anything):
    ```bash
-   railway ssh --project <p> --environment <e> --service <s> \
-     "cd /app && printf '%s' '<your ALTER/CREATE SQL>' | pnpm prisma db execute --stdin --url file:/app/data/project-r.db"
-   ```
+   ssh -i ~/.ssh/projectr.pem ubuntu@13.127.17.18 \
+     "sudo docker exec projectr sh -c \"cd /app && printf '%s' '<your ALTER/CREATE SQL>' | pnpm prisma db execute --stdin --url file:/app/data/project-r.db\""
 4. Deploy the code (push to `prod`). The app now matches.
 
 ### C. Destructive change (rename / drop column, type change) → plan it
@@ -100,8 +104,8 @@ This is the recommended upgrade when schema changes get frequent. Not set up yet
 Uses the boot-time import hook in the `Dockerfile`:
 
 ```bash
-railway volume files -v <volume-id> upload ./data/project-r.db /project-r.db.import --overwrite
-railway redeploy -y --service <s> --environment <e>
+scp -i ~/.ssh/projectr.pem ./data/project-r.db ubuntu@13.127.17.18:/opt/projectr/data/project-r.db.import
+ssh -i ~/.ssh/projectr.pem ubuntu@13.127.17.18 'sudo docker restart projectr'
 ```
 
 At boot the app swaps `project-r.db.import` into place (clearing stale WAL) and
@@ -111,7 +115,7 @@ deploy or restore a known-good backup, never to "sync" everyday.
 ### Pull server → local (get the live data onto your machine)
 
 ```bash
-railway volume files -v <volume-id> download /project-r.db ./data/project-r.db
+pnpm db:pull-prod:full     # or `pnpm db:pull-prod` for the small curated subset
 ```
 
 Do this when you want to develop against the real accumulated data, or to keep a
@@ -119,8 +123,9 @@ backup.
 
 ## Current IDs (this deployment)
 
-- Volume: `9186963c-b7ae-4018-a851-55197b883ad7`
-- Project / Env / Service: see `DEPLOY.md`.
+- Host: AWS EC2 `projectr-app` (13.127.17.18, ap-south-1), SSH key `~/.ssh/projectr.pem`, user `ubuntu`.
+- Container `projectr`; the DB volume is `/opt/projectr/data` on the host, mounted at `/app/data`.
+- Everyday commands: see `docs/aws-deployment/08-everyday-commands.md`.
 
 ## Golden rules
 

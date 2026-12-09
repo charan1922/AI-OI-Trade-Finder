@@ -17,6 +17,7 @@ import {
   ColorType,
   createChart,
   createSeriesMarkers,
+  LineSeries,
   LineStyle,
   type SeriesMarker,
   type Time,
@@ -27,6 +28,7 @@ import type { ObDirection, OrderBlocksData, OrderBlocksQuery } from '@/lib/order
 import type { ObState } from '@/lib/order-blocks/engine';
 import { cn } from '@/lib/utils';
 import { fmtIstTime, fromChartTimeSec, parseIstOrIso, rupee, toChartTimeSec, zoneRange } from './format';
+import { EMA_PERIOD, emaPoints, vwapPoints } from './overlays';
 import { useOrderBlocks } from './use-order-blocks';
 import { OrderBlockZonesPrimitive } from './zones-primitive';
 
@@ -62,6 +64,8 @@ export interface OrderBlockChartViewProps {
   height?: number;
   /** The plain-English "what am I looking at" note under the chart (default true). */
   showFootnote?: boolean;
+  /** The "Nearest zones" read-out under the chart (default true). */
+  showSummary?: boolean;
   className?: string;
 }
 
@@ -74,11 +78,15 @@ export function OrderBlockChartView({
   target,
   height = 300,
   showFootnote = true,
+  showSummary = true,
   className,
 }: OrderBlockChartViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // Held by id, so a refreshed `data` always shows the zone's CURRENT state (or nothing if it is gone).
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Display-only overlays; both on by default, each can be hidden from the header chips.
+  const [showEma, setShowEma] = useState(true);
+  const [showVwap, setShowVwap] = useState(true);
   // Zones from both swing rules: the default (3/3) and door 2's extra 3/2 ones (older responses have none).
   const variantBlocks = data.variantBlocks ?? [];
   const allBlocks = [...data.blocks, ...variantBlocks];
@@ -120,6 +128,23 @@ export function OrderBlockChartView({
     series.setData(
       data.bars.map((b) => ({ time: toChartTimeSec(b.startMs) as Time, open: b.open, high: b.high, low: b.low, close: b.close }))
     );
+    // 9 EMA and session VWAP of today's own candles. Drawn as thin lines UNDER the zones' markers; no price-line
+    // label and no crosshair marker, so they never crowd the Entry / SL / Target labels.
+    const overlay = (pts: { startMs: number; value: number }[], color: string, style: LineStyle) => {
+      if (pts.length === 0) return;
+      const ls = chart.addSeries(LineSeries, {
+        color,
+        lineWidth: 1,
+        lineStyle: style,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      ls.setData(pts.map((p) => ({ time: toChartTimeSec(p.startMs) as Time, value: p.value })));
+    };
+    if (showEma) overlay(emaPoints(data.bars), '#f59e0b', LineStyle.Solid);
+    if (showVwap) overlay(vwapPoints(data.bars), '#8b5cf6', LineStyle.Dashed);
+
     const variants = data.variantBlocks ?? [];
     series.attachPrimitive(new OrderBlockZonesPrimitive(data.blocks, data.bars, variants, data.bos ?? []));
 
@@ -172,7 +197,7 @@ export function OrderBlockChartView({
     });
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [data, entry, stop, target, height]);
+  }, [data, entry, stop, target, height, showEma, showVwap]);
 
   const shell = cn('rounded-lg border border-border/50 bg-background/40 p-2', className);
   if (data.bars.length === 0) {
@@ -205,9 +230,29 @@ export function OrderBlockChartView({
           {variantBlocks.length > 0 ? ` (+${variantBlocks.length} by the 3/2 rule)` : ''} · {data.algorithmVersion}
         </span>
         {!data.atrReady && <span className="text-amber-600 dark:text-amber-400">not enough history for ATR yet — no blocks possible</span>}
+        <span className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowEma((v) => !v)}
+            aria-pressed={showEma}
+            title={`${EMA_PERIOD} EMA of today's 5-min closes. Starts on the ${EMA_PERIOD}th candle (09:55 IST). Display only.`}
+            className={cn('rounded border px-1.5 py-px font-semibold', showEma ? 'border-amber-500/60 text-amber-600 dark:text-amber-400' : 'border-border/60 text-muted-foreground line-through')}
+          >
+            {EMA_PERIOD} EMA
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowVwap((v) => !v)}
+            aria-pressed={showVwap}
+            title="Session VWAP: running volume-weighted average price from the 09:15 candle. Display only."
+            className={cn('rounded border px-1.5 py-px font-semibold', showVwap ? 'border-violet-500/60 text-violet-600 dark:text-violet-400' : 'border-border/60 text-muted-foreground line-through')}
+          >
+            VWAP
+          </button>
+        </span>
       </div>
       <div ref={containerRef} className="w-full" style={{ height }} />
-      {data.summary && (
+      {showSummary && data.summary && (
         <div className="mt-1.5 rounded border border-border/60 bg-muted/30 px-2 py-1 text-[10.5px] leading-snug">
           <span className="font-semibold text-foreground">Nearest zones</span>{' '}
           <span className="text-muted-foreground">

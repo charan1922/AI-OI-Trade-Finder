@@ -30,7 +30,7 @@ function clearCookies(res: NextResponse): NextResponse {
  * reason a fetch-then-navigate could appear to hang on a busy page like /live).
  * Public — it only removes a cookie.
  *
- * The Location header is RELATIVE on purpose: behind Railway's proxy, req.url
+ * The Location header is RELATIVE on purpose: behind the reverse proxy, req.url
  * shows the internal bind address (0.0.0.0:5001) — building an absolute URL
  * from it sent prod users to https://0.0.0.0:5001/login (seen live
  * 2026-07-12). A relative Location is RFC-legal and every browser resolves it

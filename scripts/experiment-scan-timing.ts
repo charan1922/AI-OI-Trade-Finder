@@ -35,7 +35,7 @@ try {
 }
 
 const AUTH = `Basic ${Buffer.from(`x:${process.env.APP_PASSWORD || ''}`).toString('base64')}`;
-const ORIGIN = 'https://project-r-simulator-production.up.railway.app';
+const ORIGIN = 'https://charan-projectr.duckdns.org';
 
 interface StoredPick {
   symbol: string;

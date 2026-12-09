@@ -117,7 +117,7 @@ function roleFromBasicAuth(req: NextRequest, adminPassword: string): Role | null
 export const proxy = auth(async (req) => {
   const { pathname, searchParams } = req.nextUrl;
 
-  // Health check stays public (Railway keep-alive pinger) — strip any spoofed role.
+  // Health check stays public (external uptime pinger) — strip any spoofed role.
   if (pathname === '/api/health') return forwardUnauthenticated(req);
 
   // Telegram webhook — Telegram's servers POST updates here; auth is via

@@ -7,7 +7,7 @@
 ## The one-line reason
 
 SEBI requires that software placing automated trades runs from **one fixed IP that's
-pre-registered with the broker**. Railway couldn't guarantee a stable egress IP, so we
+pre-registered with the broker**. Our original managed host couldn't guarantee a stable egress IP, so we
 moved to EC2 where we own a permanent one.
 
 ## The mechanics
@@ -18,7 +18,7 @@ order, Fyers checks the source IP against that whitelist:
 - Right IP → order accepted.
 - Different IP → rejected with `-50` ("algo not allowed").
 
-On Railway, the egress IP could change at any time (normal for that platform). Each
+On the original host, the egress IP could change at any time (normal for that kind of platform). Each
 change silently dropped us off the whitelist and killed order placement, with no way to
 pin it. On EC2 we attach an **Elastic IP** — an account-owned address that stays fixed
 across restarts and even stops. We registered it with Fyers once; it's stable now.
@@ -34,8 +34,7 @@ specifically for the box. (More in [09](09-brokers-and-safety.md).)
 
 ## Status of the move
 
-Railway is **fully decommissioned** (`railway down`; 404). The EC2 box is the sole
-production server. Nothing should point at Railway anymore.
+The EC2 box is the sole production server.
 
 ---
 

@@ -142,7 +142,7 @@ function windowState(startMin = WINDOW_START_MIN, endMin = WINDOW_END_MIN): Sugg
 
 /**
  * Loopback base for server-side self-fetches. A container CANNOT reach its own
- * PUBLIC URL from inside (Railway doesn't route the public host back to the
+ * PUBLIC URL from inside (the public host does not route back to the
  * instance) — using it yields "fetch failed". 127.0.0.1:$PORT always works and
  * still passes through proxy.ts's gate (hence internalAuthHeaders). runTradeSuggest
  * uses THIS for its internal fetches, ignoring the caller's request origin, so no
