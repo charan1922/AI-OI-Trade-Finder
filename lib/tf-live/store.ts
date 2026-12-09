@@ -210,6 +210,7 @@ export async function clearTfLiveCaptureHistory(): Promise<void> {
  * `date(datetime(capturedAt, '+5 hours', '+30 minutes')) = ?` filter: that function
  * call cannot use any index, so on its own it walks every row of the table.
  */
+// Pairs with TF_DAY_SUCCESSES_SQL / TF_NEWEST_SUCCESS_SQL: every day-scoped capture read goes through these bounds so it stays on the (endpoint, status, capturedAt) index.
 export function istDayUtcBounds(date: string): { from: string; to: string } {
   const from = new Date(`${date}T00:00:00+05:30`).toISOString();
   return { from, to: new Date(new Date(from).getTime() + 24 * 60 * 60 * 1000).toISOString() };
