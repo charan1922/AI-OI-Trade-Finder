@@ -23,3 +23,8 @@ overrides:
   langsmith: 0.11.1
   '@cfworker/json-schema': 4.1.1
   '@langchain/langgraph-checkpoint': 1.2.1
+  # Trivy 2026-12-09 (HIGH): transitive versions with published fixes, each >= 2 weeks old.
+  # ws via fyers-api-v3 + langsmith (CVE-2026-140009); effect via @prisma/config (ReDoS CVE-2026-121707).
+  # cross-spawn (eslint chain, Windows-only CVEs) waits for 7.1.1 to turn two weeks old on 2026-12-12.
+  ws: 8.23.0
+  effect: 3.22.1
