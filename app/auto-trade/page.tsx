@@ -512,7 +512,7 @@ export default function AutoTradePage() {
       if (
         action === 'order-smoke' &&
         !window.confirm(
-          'Broker order test: places ONE unfillable ₹1 limit order at Fyers and cancels it immediately. ₹0 cost, no position. Run it?'
+          'Broker order test: places ONE unfillable ₹1 limit order at the selected broker and cancels it immediately. ₹0 cost, no position. Run it?'
         )
       )
         return;
@@ -642,7 +642,10 @@ export default function AutoTradePage() {
             label="Broker"
             value={s.broker}
             busy={busy}
-            options={[{ value: 'fyers', label: 'Fyers' }]}
+            options={[
+              { value: 'fyers', label: 'Fyers' },
+              { value: 'dhan', label: 'Dhan' },
+            ]}
             onSelect={(v) => void setSetting('broker', v)}
           />
           <SelectorRow
@@ -701,7 +704,7 @@ export default function AutoTradePage() {
               type="button"
               disabled={busy}
               onClick={() => void doAction('order-smoke')}
-              title="Places ONE unfillable ₹1 limit order at Fyers and cancels it immediately — proves the broker accepts our orders. ₹0 cost, no position, market hours only."
+              title="Places ONE unfillable ₹1 limit order at the selected broker (Fyers or Dhan) and cancels it immediately — proves the broker accepts our orders. On Dhan it also reports the token and the whitelisted static IP. ₹0 cost, no position, market hours only."
               className="inline-flex items-center gap-1.5 rounded border border-emerald-500/60 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400"
             >
               <ShieldCheck className="size-3.5" /> Test broker order (₹0)
