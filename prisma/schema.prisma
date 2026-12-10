@@ -826,6 +826,41 @@ model RankSnapshot {
   @@map("rank_snapshots")
 }
 
+/// Gate log — every entry check's verdict on every TF top-N stock at every scan, as the live scanner saw it.
+/// Runtime-created in lib/tf-live/gate-log.ts (research only; nothing reads it to decide a trade).
+model TfGateObservation {
+  date             String
+  bucketTs         Int
+  scanMin          Int
+  symbol           String
+  side             String
+  rank             Int
+  tfR              Float
+  deltaR           Float?
+  pctChange        Float?
+  orb              Int?
+  beacon           Int?
+  pool             Int?
+  inNseList        Int?
+  climbing         Int?
+  moving           Int?
+  notExtended      Int?
+  notChasing       Int?
+  fresh            Int?
+  poolCr           Float?
+  sinceEntryPct    Float?
+  dayMovePct       Float?
+  firstCandleAdr   Float?
+  fromPrevCloseAdr Float?
+  ltp              Float?
+  picked           Int
+  door2Eligible    Int
+  recordedAt       String
+
+  @@id([date, bucketTs, symbol])
+  @@map("tf_gate_observations")
+}
+
 /// Cross-process singleton lease used during rolling deploy overlap.
 model RuntimeLease {
   name      String @id
