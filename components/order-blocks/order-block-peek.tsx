@@ -49,7 +49,17 @@ export function OrderBlockPeek({ symbol, date, direction, asOf, refreshMs, heigh
           onClick={(e) => e.stopPropagation()}
           className="z-50 w-[min(560px,calc(100vw-24px))] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
         >
-          <OrderBlockChart symbol={symbol} date={date} direction={direction} asOf={asOf} refreshMs={refreshMs} height={height} />
+          {/* No explanatory text under the hover chart (operator, 2026-12-10) — same as the tap-to-open charts. */}
+          <OrderBlockChart
+            symbol={symbol}
+            date={date}
+            direction={direction}
+            asOf={asOf}
+            refreshMs={refreshMs}
+            height={height}
+            showFootnote={false}
+            showSummary={false}
+          />
         </HoverCard.Content>
       </HoverCard.Portal>
     </HoverCard.Root>
