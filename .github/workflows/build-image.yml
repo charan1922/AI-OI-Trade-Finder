@@ -106,6 +106,8 @@ jobs:
       - run: pnpm exec tsx scripts/verify-tf-capture-queries.ts
       # 9 EMA / VWAP overlays on the order-block chart: pure arithmetic, pinned to hand-computed values.
       - run: pnpm exec tsx scripts/verify-chart-overlays.ts
+      # Gate log (every entry check's verdict on every TF top-N stock, per scan): row builder + isolated-SQLite round trip.
+      - run: pnpm exec tsx scripts/verify-gate-log.ts
       # DB-free checks for the daily fno_stocks ↔ exchange sync: a rename carries
       # its sector (ICICIPRULI → ICICILIFE, 2026-10-23), a name with no known
       # sector is reported and never added on a guess, manual band overrides

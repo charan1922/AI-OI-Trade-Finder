@@ -10,7 +10,7 @@
  *     (nothing was sent).
  */
 
-import { clearAccessToken, getAccessToken, getClientId } from './auth';
+import { getAccessToken, getClientId, invalidateToken } from './auth';
 import { DhanApiError, DhanPreflightError, TRANSIENT_STATUS } from './errors';
 
 const TAG = '[DhanTrade]';
@@ -56,6 +56,17 @@ function toApiError(method: string, pathname: string, status: number, text: stri
     data.errorMessage ?? data.internalErrorMessage ?? remarks.error_message ?? remarks.errorMessage ?? text.slice(0, 200)
   );
   return new DhanApiError(`${TAG} ${method} ${pathname} → ${status}${code ? ` (${code})` : ''}: ${detail}`, status, code, pathname);
+}
+
+/**
+ * Did Dhan refuse our TOKEN (as opposed to the request)? Dhan reports a dead
+ * token as HTTP 400 with DH-906 "Invalid Token" (seen live 2026-12-10, after a
+ * newer token was minted elsewhere), not only as 401 / DH-901 — and DH-906 is
+ * also its generic order-error code, so that code alone proves nothing.
+ */
+export function isDeadTokenResponse(status: number, code: string | null, message: string): boolean {
+  if (status === 401 || code === 'DH-901') return true;
+  return status >= 400 && status < 500 && /invalid[\s_-]*token|token[^.]{0,20}(expired|invalid)|expired[^.]{0,20}token/i.test(message);
 }
 
 /** Authenticated call. Returns the parsed JSON body (an object, or an array for list endpoints). */
@@ -104,18 +115,40 @@ export async function dhanRequest<T = unknown>(pathname: string, init: DhanReque
     out = await send();
   }
 
-  let data: unknown = {};
-  try {
-    data = out.text ? JSON.parse(out.text) : {};
-  } catch {
-    data = { raw: out.text.slice(0, 300) };
-  }
+  const parse = (o: { text: string }): unknown => {
+    try {
+      return o.text ? JSON.parse(o.text) : {};
+    } catch {
+      return { raw: o.text.slice(0, 300) };
+    }
+  };
+  const failure = (o: { res: Response; text: string }, body: unknown): DhanApiError =>
+    toApiError(init.method, pathname, o.res.status, o.text, (body ?? {}) as Record<string, unknown>);
 
-  if (!out.res.ok) {
-    const err = toApiError(init.method, pathname, out.res.status, out.text, (data ?? {}) as Record<string, unknown>);
-    // An expired/invalid token: drop it so the next call re-mints one.
-    if (out.res.status === 401 || err.code === 'DH-901') clearAccessToken();
-    throw err;
+  let data = parse(out);
+  if (out.res.ok) return data as T;
+
+  let err = failure(out, data);
+  if (isDeadTokenResponse(out.res.status, err.code, err.message)) {
+    // Forget the dead token (a newer one minted by another process is kept).
+    await invalidateToken(token);
+    if (isGet) {
+      // Reads are safe to repeat: take a fresh token and ask once more.
+      console.warn(`${TAG} GET ${pathname} → token rejected, refreshing and retrying once`);
+      try {
+        token = await getAccessToken();
+        clientId = await getClientId();
+      } catch (refreshErr) {
+        throw new DhanPreflightError(`${TAG} token rejected and refresh failed: ${(refreshErr as Error).message}`);
+      }
+      out = await send();
+      data = parse(out);
+      if (out.res.ok) return data as T;
+      err = failure(out, data);
+      if (isDeadTokenResponse(out.res.status, err.code, err.message)) await invalidateToken(token);
+    }
+    // A mutation is NEVER retried here: the caller re-checks by correlationId. The
+    // next call (any kind) mints a fresh token.
   }
-  return data as T;
+  throw err;
 }

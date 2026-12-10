@@ -92,6 +92,7 @@ import {
   istMinutesNow,
   tfCandidatesAtMinute,
 } from '@/lib/tf-live/race';
+import { buildGateRows, recordGateObservations } from '@/lib/tf-live/gate-log';
 import {
   describeRejections,
   selectTfCandidates,
@@ -1279,6 +1280,18 @@ async function buildTfSelection(
   );
   // Door 2 eligibility — the SAME call the /live card makes (lib/order-blocks/ob-door.ts obDoorEligible).
   const obDoorCandidates = obDoorEligible(race.runners, context, breakoutSet);
+  // Record what every check said about every top-N stock (research only; never blocks or delays the scan).
+  void recordGateObservations(
+    buildGateRows({
+      date,
+      nowMs: Date.now(),
+      runners: race.runners,
+      context,
+      ltpBySymbol: new Map(race.runners.map((r) => [r.symbol, byRow.get(r.symbol)?.ltp ?? null])),
+      picked: breakoutSet,
+      door2Eligible: new Set(obDoorCandidates.map((c) => c.symbol)),
+    })
+  );
   return {
     tradeable: true,
     candidates: result.candidates,
