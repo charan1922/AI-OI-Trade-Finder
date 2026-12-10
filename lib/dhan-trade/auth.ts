@@ -32,22 +32,50 @@ const g = globalThis as unknown as {
   __dhanToken?: string | null;
   __dhanExpiry?: number;
   __dhanPromise?: Promise<string> | null;
+  __dhanMintFailedAt?: number;
+  __dhanRejected?: Set<string>;
 };
+
+/** Only ONE Dhan token is valid at a time: minting a new one kills the previous
+ *  (verified live 2026-12-10). Tokens Dhan has refused are remembered here so no
+ *  path (disk cache, static env token) ever re-adopts one. */
+const rejected = (): Set<string> => (g.__dhanRejected ??= new Set<string>());
+
+/** After a FAILED mint, wait one TOTP period before the next attempt — a retry
+ *  inside the same 30s window would send the same one-time code again. A
+ *  SUCCESSFUL mint never blocks a re-mint: if Dhan refuses one, it says so, and
+ *  a local guess must never hold back a token an exit needs. */
+const TOTP_PERIOD_MS = 30_000;
 
 const cached = (): DhanTokenInfo | null => (g.__dhanToken ? { token: g.__dhanToken, expiresAt: g.__dhanExpiry ?? 0 } : null);
 const fresh = (t: DhanTokenInfo | null): t is DhanTokenInfo => !!t && Date.now() < t.expiresAt - REFRESH_BUFFER_MS;
 
+/** Memory is updated synchronously; the disk copy is written atomically (temp
+ *  file + rename) so another process never reads a half-written token file. */
+let pendingWrite: Promise<void> = Promise.resolve();
 function store(info: DhanTokenInfo): void {
   g.__dhanToken = info.token;
   g.__dhanExpiry = info.expiresAt;
-  fs.writeFile(cacheFile(), JSON.stringify(info)).catch(() => {});
+  const file = cacheFile();
+  const tmp = `${file}.${process.pid}.tmp`;
+  pendingWrite = pendingWrite
+    .then(async () => {
+      await fs.writeFile(tmp, JSON.stringify(info));
+      await fs.rename(tmp, file);
+    })
+    .catch(() => fs.unlink(tmp).catch(() => {}));
+}
+
+/** Resolves once the latest token has been persisted (tests, shutdown). */
+export function flushTokenCache(): Promise<void> {
+  return pendingWrite;
 }
 
 async function loadFromDisk(): Promise<void> {
   if (g.__dhanToken) return;
   try {
     const { token, expiresAt } = JSON.parse(await fs.readFile(cacheFile(), 'utf8')) as DhanTokenInfo;
-    if (token && expiresAt > Date.now() + REFRESH_BUFFER_MS) {
+    if (token && !rejected().has(token) && expiresAt > Date.now() + REFRESH_BUFFER_MS) {
       g.__dhanToken = token;
       g.__dhanExpiry = expiresAt;
     }
@@ -82,7 +110,7 @@ export function tokenInfoFromResponse(body: Record<string, unknown>): DhanTokenI
 }
 
 async function generateViaTotp(clientId: string, pin: string, secret: string): Promise<DhanTokenInfo> {
-  const totp = new TOTP({ secret, digits: 6, period: 30, algorithm: 'SHA1' }).generate();
+  const totp = new TOTP({ secret, digits: 6, period: TOTP_PERIOD_MS / 1000, algorithm: 'SHA1' }).generate();
   const url =
     `https://auth.dhan.co/app/generateAccessToken?dhanClientId=${encodeURIComponent(clientId)}` +
     `&pin=${encodeURIComponent(pin)}&totp=${totp}`;
@@ -126,18 +154,31 @@ export async function getAccessToken(): Promise<string> {
         }
       }
 
+      const staticUsable = !!creds.staticToken && !rejected().has(creds.staticToken);
+      let mintProblem: string | null = null;
       if (clientId && creds.pin && creds.totpSecret) {
-        try {
-          const info = await generateViaTotp(clientId, creds.pin, creds.totpSecret);
-          store(info);
-          console.log(`${TAG} token generated, expires ${new Date(info.expiresAt).toISOString()}`);
-          return info.token;
-        } catch (err) {
-          if (!creds.staticToken) throw new DhanPreflightError(`${TAG} TOTP token generation failed: ${(err as Error).message}`);
-          console.warn(`${TAG} TOTP generation failed (${(err as Error).message}); trying static token`);
+        const sinceFail = Date.now() - (g.__dhanMintFailedAt ?? 0);
+        if (sinceFail < TOTP_PERIOD_MS) {
+          mintProblem = `the last token generation failed ${Math.round(sinceFail / 1000)}s ago; next attempt after the 30s TOTP window`;
+        } else {
+          try {
+            const info = await generateViaTotp(clientId, creds.pin, creds.totpSecret);
+            g.__dhanMintFailedAt = 0;
+            store(info);
+            console.log(`${TAG} token generated, expires ${new Date(info.expiresAt).toISOString()}`);
+            return info.token;
+          } catch (err) {
+            g.__dhanMintFailedAt = Date.now();
+            mintProblem = `TOTP token generation failed: ${(err as Error).message}`;
+          }
         }
+        if (!staticUsable) throw new DhanPreflightError(`${TAG} ${mintProblem}`);
+        console.warn(`${TAG} ${mintProblem}; trying static token`);
       }
 
+      if (creds.staticToken && !staticUsable) {
+        throw new DhanPreflightError(`${TAG} static DHAN_ACCESS_TOKEN was rejected by Dhan; set TOTP credentials or paste a new token`);
+      }
       if (creds.staticToken) {
         const exp = jwtExpiryMs(creds.staticToken);
         if (exp != null && exp <= Date.now()) {
@@ -164,11 +205,31 @@ export async function getClientId(): Promise<string> {
   return id;
 }
 
-/** Drop the cached token (memory + disk). Call after a 401 / DH-901 so the next call re-mints. */
+/** Drop the cached token (memory + disk). */
 export function clearAccessToken(): void {
   g.__dhanToken = null;
   g.__dhanExpiry = 0;
   fs.unlink(cacheFile()).catch(() => {});
+}
+
+/**
+ * Dhan refused `used` as dead/invalid. Forget it — but ONLY if it is still the
+ * token we hold, so a newer token (minted meanwhile by another process sharing
+ * the disk cache) is never thrown away. Awaited, so the next getAccessToken()
+ * cannot re-read the dead token from disk.
+ */
+export async function invalidateToken(used: string): Promise<void> {
+  rejected().add(used);
+  if (g.__dhanToken === used) {
+    g.__dhanToken = null;
+    g.__dhanExpiry = 0;
+  }
+  try {
+    const onDisk = (JSON.parse(await fs.readFile(cacheFile(), 'utf8')) as DhanTokenInfo).token;
+    if (onDisk === used) await fs.unlink(cacheFile());
+  } catch {
+    /* no disk cache */
+  }
 }
 
 /** Install a token obtained elsewhere (e.g. the consent flow). */

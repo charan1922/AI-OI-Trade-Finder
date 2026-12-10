@@ -7,7 +7,7 @@
  *   pnpm exec tsx scripts/verify-dhan-trade.ts
  */
 
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -234,6 +234,86 @@ async function main(): Promise<void> {
   check('factory: dhan resolves for exits by id', getAdapterById('dhan').id === 'dhan');
   const s = { broker: 'dhan' } as never;
   check('factory: live on dhan → dhan, paper stays paper', getExecutionAdapter(s, 'live').id === 'dhan' && getExecutionAdapter(s, 'paper').id === 'paper');
+
+  // ── 9b. A token Dhan has killed (one valid token at a time) self-heals ────
+  const http = await import('../lib/dhan-trade/http');
+  check('dead token: 400 DH-906 "Invalid Token" is recognised (seen live 2026-12-10)', http.isDeadTokenResponse(400, 'DH-906', 'Invalid Token'));
+  check('dead token: 401 and DH-901 are recognised', http.isDeadTokenResponse(401, null, '') && http.isDeadTokenResponse(400, 'DH-901', 'x'));
+  check('dead token: "Market is Closed" (also DH-906) is NOT mistaken for it', !http.isDeadTokenResponse(400, 'DH-906', 'Market is Closed! Want to place an offline order?'));
+  check('dead token: a bad-input 400 and a 5xx are NOT mistaken for it', !http.isDeadTokenResponse(400, 'DH-905', 'Missing required fields') && !http.isDeadTokenResponse(503, null, 'Invalid Token'));
+
+  const tokA = jwt(FUTURE + 11);
+  const tokB = jwt(FUTURE + 22);
+  delete process.env.DHAN_ACCESS_TOKEN;
+  process.env.DHAN_CLIENT_ID = '1000000123';
+  process.env.DHAN_PIN = '123456';
+  process.env.DHAN_TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
+  const gg = globalThis as unknown as { __dhanToken?: string | null; __dhanExpiry?: number; __dhanMintFailedAt?: number };
+  const seed = (tok: string): void => {
+    gg.__dhanToken = tok;
+    gg.__dhanExpiry = Date.now() + 20 * 3600e3;
+    gg.__dhanMintFailedAt = 0;
+    writeFileSync(process.env.DHAN_TOKEN_CACHE_FILE!, JSON.stringify({ token: tok, expiresAt: gg.__dhanExpiry }));
+  };
+  seed(tokA);
+  run([
+    { status: 400, json: { errorType: 'Order_Error', errorCode: 'DH-906', errorMessage: 'Invalid Token' } },
+    { json: { accessToken: tokB } }, // the re-mint
+    { json: [] }, // the retried GET
+  ]);
+  const healed = await lib.listOrders().catch((e) => e);
+  check('read with a dead token: refreshes the token and succeeds on one retry', Array.isArray(healed) && calls.length === 3, `calls ${calls.length}`);
+  check('refresh: the re-mint hit generateAccessToken, the retry carried the NEW token', calls[1]?.url.includes('auth.dhan.co/app/generateAccessToken') && calls[2]?.headers['access-token'] === tokB && calls[0]?.headers['access-token'] === tokA);
+  await lib.flushTokenCache();
+  check('refresh: the new token is cached in memory and on disk', gg.__dhanToken === tokB && (JSON.parse(readFileSync(process.env.DHAN_TOKEN_CACHE_FILE!, 'utf8')) as { token: string }).token === tokB);
+
+  seed(tokA);
+  run([{ status: 400, json: { errorCode: 'DH-906', errorMessage: 'Invalid Token' } }]);
+  err = undefined;
+  await lib.placeOrder(input).catch((e) => (err = e));
+  check('order with a dead token: NOT retried (caller re-checks by correlationId), refused as definite, token dropped', calls.length === 1 && err instanceof lib.DhanApiError && !lib.isAmbiguousPlacement(err) && gg.__dhanToken == null);
+
+  gg.__dhanToken = tokB;
+  await lib.invalidateToken(tokA);
+  check('a newer token minted elsewhere is NOT thrown away by a stale rejection', gg.__dhanToken === tokB);
+
+  // A successful mint never blocks a re-mint: tokB (minted moments ago) dies too → tokC.
+  const tokC = jwt(FUTURE + 33);
+  run([
+    { status: 400, json: { errorCode: 'DH-906', errorMessage: 'Invalid Token' } },
+    { json: { accessToken: tokC } },
+    { json: [] },
+  ]);
+  gg.__dhanToken = tokB;
+  gg.__dhanExpiry = Date.now() + 20 * 3600e3;
+  const again = await lib.listOrders().catch((e) => e);
+  check('a token that dies right after a successful mint is re-minted at once (no local 2-min guess blocks an exit)', Array.isArray(again) && calls.length === 3 && gg.__dhanToken === tokC);
+
+  // After a FAILED mint: one TOTP period (30s) before the next attempt.
+  gg.__dhanToken = null;
+  rmSync(process.env.DHAN_TOKEN_CACHE_FILE!, { force: true });
+  gg.__dhanMintFailedAt = Date.now();
+  run([]);
+  err = undefined;
+  await lib.getAccessToken().catch((e) => (err = e));
+  check('after a FAILED mint, a retry inside the 30s TOTP window is refused locally (same one-time code)', err instanceof lib.DhanPreflightError && calls.length === 0);
+  gg.__dhanMintFailedAt = Date.now() - 31_000;
+  run([{ json: { accessToken: jwt(FUTURE + 44) } }]);
+  const after = await lib.getAccessToken().catch((e) => e);
+  check('after the 30s window the mint is attempted again', typeof after === 'string' && calls.length === 1);
+
+  // A token Dhan rejected is never re-adopted — not from disk, not from env.
+  const tokS = jwt(FUTURE + 55);
+  process.env.DHAN_ACCESS_TOKEN = tokS;
+  await lib.invalidateToken(tokS);
+  gg.__dhanToken = null;
+  writeFileSync(process.env.DHAN_TOKEN_CACHE_FILE!, JSON.stringify({ token: tokS, expiresAt: Date.now() + 20 * 3600e3 }));
+  gg.__dhanMintFailedAt = Date.now(); // mint unavailable, so only the static/disk paths could answer
+  run([]);
+  err = undefined;
+  const reused = await lib.getAccessToken().catch((e) => (err = e));
+  check('a rejected token is not re-adopted from the disk cache or DHAN_ACCESS_TOKEN', reused !== tokS && err instanceof lib.DhanPreflightError && calls.length === 0, String((err as Error | undefined)?.message ?? reused));
+  delete process.env.DHAN_ACCESS_TOKEN;
 
   // ── 10. Live P&L stream covers Dhan trades too (it is Fyers market data) ──
   const { isRealBrokerId } = await import('../lib/auto-trade/brokers/adapter');
