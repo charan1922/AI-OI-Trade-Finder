@@ -76,6 +76,33 @@ async function main(): Promise<void> {
   check('a write failure returns 0 and never throws', failed === 0, String(failed));
   check('an empty list is a no-op', (await recordGateObservations([], nowMs)) === 0);
 
+  // ── analysis (scripts/tf-gate-analysis.ts): episodes, signed moves, sole blockers ──
+  const { buildEpisodes, cohortStats, soleBlockerEpisodes, summarise } = await import('./tf-gate-analysis');
+  const base = Math.floor(nowMs / 1000 / 300) * 300;
+  const obs = (symbol: string, side: string, offsetMin: number, ltp: number | null, gates: Record<string, number | null>, picked = 0) => ({
+    date: '2026-12-09', bucketTs: base + offsetMin * 60, scanMin: 620 + offsetMin, symbol, side,
+    rank: 1, ltp, picked, door2Eligible: 0,
+    orb: 1, beacon: 1, pool: 1, inNseList: 1, climbing: 1, moving: 1, notExtended: 1, notChasing: 1, fresh: 1,
+    ...gates,
+  });
+  const synthetic = [
+    // AAA (CE): picked, rises 100 → 101 at +60m.
+    obs('AAA', 'CE', 0, 100, {}, 1), obs('AAA', 'CE', 60, 101, {}),
+    // BBB (PE): only the pool check failed; falls 200 → 196 at +60m, which is GOOD for a PE (+2%).
+    obs('BBB', 'PE', 0, 200, { pool: 0 }), obs('BBB', 'PE', 60, 196, { pool: 0 }),
+    // CCC: pool failed but beacon unknown — not a sole blocker, and no later price at all.
+    obs('CCC', 'CE', 0, 50, { pool: 0, beacon: null }),
+  ];
+  const episodes = buildEpisodes(synthetic);
+  check('analysis: one episode per symbol-day', episodes.length === 3, String(episodes.length));
+  const bbb = episodes.find((e) => e.symbol === 'BBB');
+  check('analysis: PE forward move is signed in the trade direction', bbb?.fwd60 != null && Math.abs(bbb.fwd60 - 2) < 1e-9, String(bbb?.fwd60));
+  check('analysis: unpriced forward horizon stays null, never invented', episodes.find((e) => e.symbol === 'CCC')?.fwd60 === null);
+  const solePool = soleBlockerEpisodes(episodes, 'pool');
+  check('analysis: sole blocker needs every other gate known-pass', solePool.length === 1 && solePool[0].symbol === 'BBB');
+  check('analysis: cohort stats aggregate the priced episodes', cohortStats(episodes).n === 3 && cohortStats(solePool).hit60 === 100);
+  check('analysis: empty input says so instead of fabricating numbers', summarise([]).includes('No tf_gate_observations rows'));
+
   await prisma.$disconnect();
 }
 
