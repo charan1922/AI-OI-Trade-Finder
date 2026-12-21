@@ -4,6 +4,7 @@ import {
   captureStallVerdict,
   WORKER_SECRET_HEADER,
   isWorkerAlive,
+  judgeRenewedSession,
   parseIngestPayload,
   tfLoginHold,
   tfRenewalDue,
@@ -194,6 +195,40 @@ function renewalChecks(): void {
     'oversized session report is rejected',
     'error' in parseIngestPayload({ sessionCookies: 'x'.repeat(8_001) }),
   );
+
+  // ── accepting a worker-reported renewal (judgeRenewedSession) ──
+  type RenewalInput = Parameters<typeof judgeRenewedSession>[0];
+  const hour = 3600_000;
+  const base: RenewalInput = {
+    nowMs: now,
+    hasStoredPaste: true,
+    reportedHasLoginCookie: true,
+    reportedExpiresAtMs: now + 6 * hour,
+    storedExpiresAtMs: now + 2 * hour,
+    reportedAccount: 'u1',
+    storedAccount: 'u1',
+  };
+  const verdict = (over: Partial<RenewalInput>) => judgeRenewedSession({ ...base, ...over });
+  const reason = (over: Partial<RenewalInput>) => {
+    const v = verdict(over);
+    return v.accept ? 'accepted' : v.reason;
+  };
+  check('renewal accept: same account, later expiry is stored', verdict({}).accept === true);
+  check('renewal accept: nothing pasted is refused', reason({ hasStoredPaste: false }) === 'no-paste');
+  check('renewal accept: a jar without a login cookie is refused', reason({ reportedHasLoginCookie: false }) === 'no-login-cookie');
+  check('renewal accept: unknown expiry is refused', reason({ reportedExpiresAtMs: null }) === 'no-expiry');
+  check('renewal accept: an expired token is refused', reason({ reportedExpiresAtMs: now - 1 }) === 'already-expired');
+  check('renewal accept: an expiry past 12h is refused', reason({ reportedExpiresAtMs: now + 12 * hour }) === 'expiry-too-far');
+  check('renewal accept: an equal expiry is not newer', reason({ reportedExpiresAtMs: now + 2 * hour }) === 'not-newer');
+  check('renewal accept: an older expiry never rolls the login back', reason({ storedExpiresAtMs: now + 7 * hour }) === 'not-newer');
+  check('renewal accept: stored expiry unknown, a future one is stored', verdict({ storedExpiresAtMs: null }).accept === true);
+  check('renewal accept: a different account is refused', reason({ reportedAccount: 'u2' }) === 'different-account');
+  check(
+    'renewal accept: NO account claim on either token is accepted (claim names unverified — must not silently kill renewal)',
+    verdict({ reportedAccount: null, storedAccount: null }).accept === true,
+  );
+  check('renewal accept: account on the report only is refused', reason({ storedAccount: null }) === 'account-unknown');
+  check('renewal accept: account on the stored paste only is refused', reason({ reportedAccount: null }) === 'account-unknown');
 }
 
 main();

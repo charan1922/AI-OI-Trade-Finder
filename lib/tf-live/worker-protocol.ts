@@ -239,3 +239,63 @@ export function tfRenewalDue(input: { nowMs: number; loginExpiresAtMs: number | 
   const remainingMs = loginExpiresAtMs - nowMs;
   return remainingMs <= TF_RENEWAL_WINDOW_START_MS && remainingMs > TF_RENEWAL_WINDOW_END_MS;
 }
+
+/** A renewed 6h token cannot legitimately expire further out than this. */
+export const TF_RENEWAL_MAX_AHEAD_MS = 12 * 3600_000;
+
+/** Why a worker-reported login was NOT stored — one distinct reason each, so
+ *  a renewal chain that never takes hold says why in the logs instead of
+ *  every rejection reading the same. */
+export type TfRenewalRejection =
+  | 'no-paste'
+  | 'no-login-cookie'
+  | 'no-expiry'
+  | 'already-expired'
+  | 'expiry-too-far'
+  | 'not-newer'
+  | 'different-account'
+  | 'account-unknown';
+
+/**
+ * Whether a cookie jar the worker reported (after TradeFinder's page renewed
+ * its own token) may replace the stored paste. Pure: the caller decodes the
+ * JWTs (lib/tf-live/parse-curl.ts) and passes the results in, which keeps this
+ * module import-free.
+ *
+ * Accepts only a strict continuation of the stored login: a login cookie, an
+ * expiry in the future but not absurdly far out, strictly later than the
+ * stored one, and the same account.
+ *
+ * ACCOUNT RULE. Which claim names TradeFinder's JWT carries for the account
+ * has never been recorded (only `exp`, `iat` and `expires_at` were inspected,
+ * see parse-curl.ts), so a rule that REQUIRED an account claim could reject
+ * every renewal and silently keep the daily paste. Therefore:
+ *   - both carry an account → it must match (`different-account` otherwise);
+ *   - neither carries one   → accepted on the other rules: the store write is
+ *     conditional on the paste version the caller judged against, so a new
+ *     paste can never be overwritten by a renewal of the login it replaced;
+ *   - only one carries one  → `account-unknown`: an inconsistent jar is not
+ *     a continuation of anything.
+ */
+export function judgeRenewedSession(input: {
+  nowMs: number;
+  hasStoredPaste: boolean;
+  reportedHasLoginCookie: boolean;
+  reportedExpiresAtMs: number | null;
+  storedExpiresAtMs: number | null;
+  reportedAccount: string | null;
+  storedAccount: string | null;
+}): { accept: true } | { accept: false; reason: TfRenewalRejection } {
+  const { nowMs, reportedExpiresAtMs, storedExpiresAtMs, reportedAccount, storedAccount } = input;
+  if (!input.hasStoredPaste) return { accept: false, reason: 'no-paste' };
+  if (!input.reportedHasLoginCookie) return { accept: false, reason: 'no-login-cookie' };
+  if (reportedExpiresAtMs == null || !Number.isFinite(reportedExpiresAtMs)) return { accept: false, reason: 'no-expiry' };
+  if (reportedExpiresAtMs <= nowMs) return { accept: false, reason: 'already-expired' };
+  if (reportedExpiresAtMs >= nowMs + TF_RENEWAL_MAX_AHEAD_MS) return { accept: false, reason: 'expiry-too-far' };
+  if (storedExpiresAtMs != null && reportedExpiresAtMs <= storedExpiresAtMs) return { accept: false, reason: 'not-newer' };
+  if (reportedAccount != null && storedAccount != null) {
+    return reportedAccount === storedAccount ? { accept: true } : { accept: false, reason: 'different-account' };
+  }
+  if (reportedAccount == null && storedAccount == null) return { accept: true };
+  return { accept: false, reason: 'account-unknown' };
+}
