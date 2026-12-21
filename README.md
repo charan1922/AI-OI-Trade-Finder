@@ -1,9 +1,9 @@
 # AI OI Trade Finder
 
 [![app](https://img.shields.io/website?url=https%3A%2F%2Fcharan-projectr.duckdns.org%2Fapi%2Fhealth&label=app&up_message=live&down_message=down)](https://charan-projectr.duckdns.org)
-[![build image](https://github.com/charan1922/Project-R-simulator/actions/workflows/build-image.yml/badge.svg)](https://github.com/charan1922/Project-R-simulator/actions/workflows/build-image.yml)
-[![last commit](https://img.shields.io/github/last-commit/charan1922/Project-R-simulator/main)](https://github.com/charan1922/Project-R-simulator/commits/main)
-[![release](https://img.shields.io/github/v/tag/charan1922/Project-R-simulator?label=release&sort=semver)](https://github.com/charan1922/Project-R-simulator/tags)
+[![build image](https://github.com/charan1922/AI-OI-Trade-Finder/actions/workflows/build-image.yml/badge.svg)](https://github.com/charan1922/AI-OI-Trade-Finder/actions/workflows/build-image.yml)
+[![last commit](https://img.shields.io/github/last-commit/charan1922/AI-OI-Trade-Finder/main)](https://github.com/charan1922/AI-OI-Trade-Finder/commits/main)
+[![release](https://img.shields.io/github/v/tag/charan1922/AI-OI-Trade-Finder?label=release&sort=semver)](https://github.com/charan1922/AI-OI-Trade-Finder/tags)
 
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org)
 [![TypeScript 5](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)

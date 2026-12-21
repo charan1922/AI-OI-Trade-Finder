@@ -37,6 +37,14 @@ const LATEST_DATE_TABLES: Record<string, string> = {
   rank_snapshots: 'date',
 };
 
+/** Tables trimmed to their most recent N session dates. The TF gate log is the
+ *  research record for judging the entry checks (scripts/tf-gate-analysis.ts) —
+ *  one day of it proves nothing, and a full copy grows without bound, so the
+ *  subset carries the last 20 sessions (matching fyers_candles retention). */
+const RECENT_DATE_TABLES: Record<string, { column: string; sessions: number }> = {
+  tf_gate_observations: { column: 'date', sessions: 20 },
+};
+
 /** Absolute path to this server's live DB (mirrors lib/db.ts). */
 function liveDbPath(): string {
   return process.env.VERCEL === '1' ? '/tmp/project-r.db' : path.join(process.cwd(), 'data', 'project-r.db');
@@ -104,6 +112,14 @@ export function buildDumpFile(full: boolean): string {
         create(t);
         db.exec(
           `INSERT INTO main."${t}" SELECT * FROM prod."${t}" WHERE ${col} = (SELECT MAX(${col}) FROM prod."${t}")`
+        );
+      }
+      for (const [t, { column, sessions }] of Object.entries(RECENT_DATE_TABLES)) {
+        if (!exists(t)) continue;
+        create(t);
+        db.exec(
+          `INSERT INTO main."${t}" SELECT * FROM prod."${t}"
+            WHERE ${column} IN (SELECT DISTINCT ${column} FROM prod."${t}" ORDER BY ${column} DESC LIMIT ${sessions})`
         );
       }
     }
