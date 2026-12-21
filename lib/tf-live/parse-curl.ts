@@ -163,6 +163,41 @@ export function tfLoginExpiresAtMs(cookieHeader: string | null): number | null {
   return latest;
 }
 
+/** Who a login JWT belongs to, for the renewal report-back: a renewed jar is
+ *  only accepted when it is the SAME account as the stored paste, so a worker
+ *  still holding yesterday's context can never overwrite a fresh paste made
+ *  for a different account. Null when no login cookie decodes to an identity
+ *  (unknown is not a match — the caller decides). */
+export function tfLoginIdentity(cookieHeader: string | null): string | null {
+  if (!cookieHeader) return null;
+  // The identity of the cookie tfLoginExpiresAtMs() would judge by — the
+  // latest-expiring login JWT — so expiry and identity never come from two
+  // different tokens in the same jar.
+  let best: { expMs: number; id: string } | null = null;
+  for (const pair of cookieHeader.split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0 || !JWT_SESSION_COOKIE_NAMES.includes(pair.slice(0, eq).trim())) continue;
+    const segments = pair.slice(eq + 1).trim().split('.');
+    if (segments.length !== 3) continue;
+    try {
+      const claims = JSON.parse(Buffer.from(segments[1], 'base64url').toString('utf8')) as {
+        user_id?: unknown;
+        sub?: unknown;
+        email?: unknown;
+        exp?: unknown;
+      };
+      const raw = claims.user_id ?? claims.sub ?? claims.email;
+      const id = typeof raw === 'string' && raw ? raw : typeof raw === 'number' ? String(raw) : null;
+      if (!id) continue;
+      const expMs = typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : 0;
+      if (!best || expMs > best.expMs) best = { expMs, id };
+    } catch {
+      // Not a JWT after all — try the other cookie.
+    }
+  }
+  return best?.id ?? null;
+}
+
 export interface PlaywrightCookie {
   name: string;
   value: string;

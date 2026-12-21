@@ -16,7 +16,14 @@ import { NextResponse } from 'next/server';
 import { sendCriticalAlert } from '@/lib/auto-trade/alerts';
 import { noteCaptureFailure, noteCaptureSuccess, noteWorkerForward, noteWorkerSeen } from '@/lib/tf-live/browser';
 import { classifyTfResponse, endpointTagFor, failureAlarmMessage } from '@/lib/tf-live/ingest';
-import { recordTfBrowserOutcome, recordTfLiveCapture } from '@/lib/tf-live/store';
+import { hasSessionCookie, tfLoginExpiresAtMs, tfLoginIdentity } from '@/lib/tf-live/parse-curl';
+import {
+  getTfBrowserCookies,
+  getTfBrowserSessionStatus,
+  recordTfBrowserOutcome,
+  recordTfLiveCapture,
+  saveRenewedTfBrowserCookies,
+} from '@/lib/tf-live/store';
 import { parseIngestPayload, verifyWorkerSecret, WORKER_SECRET_HEADER } from '@/lib/tf-live/worker-protocol';
 
 export const dynamic = 'force-dynamic';
@@ -42,6 +49,39 @@ export async function POST(req: Request): Promise<Response> {
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
   if (parsed.payload.kind === 'heartbeat') {
     return NextResponse.json({ success: true, stored: false, reason: 'heartbeat' });
+  }
+
+  if (parsed.payload.kind === 'session') {
+    // The worker reporting the jar after TradeFinder's page renewed its own
+    // token in-browser. Accept ONLY a strict continuation of the stored
+    // login: carries a session cookie, same account, and expires later than
+    // what we hold (and not absurdly far out — a 6h token renewed now
+    // cannot legitimately expire next week). Anything else is dropped, so a
+    // stale worker context can never roll the login backwards or sideways.
+    // The cookie value itself is never logged or echoed.
+    try {
+      const reported = parsed.payload.cookieHeader;
+      const [stored, session] = await Promise.all([getTfBrowserCookies(), getTfBrowserSessionStatus()]);
+      const reportedExpiresAtMs = tfLoginExpiresAtMs(reported);
+      const storedExpiresAtMs = tfLoginExpiresAtMs(stored);
+      const nowMs = Date.now();
+      const acceptable =
+        stored != null &&
+        hasSessionCookie(reported) &&
+        reportedExpiresAtMs != null &&
+        reportedExpiresAtMs > nowMs &&
+        reportedExpiresAtMs < nowMs + 12 * 3600_000 &&
+        (storedExpiresAtMs == null || reportedExpiresAtMs > storedExpiresAtMs) &&
+        tfLoginIdentity(reported) != null &&
+        tfLoginIdentity(reported) === tfLoginIdentity(stored);
+      if (!acceptable) {
+        return NextResponse.json({ success: true, stored: false, reason: 'session-not-newer' });
+      }
+      const saved = await saveRenewedTfBrowserCookies(reported, session.updatedAt);
+      return NextResponse.json({ success: true, stored: saved, reason: saved ? 'session-renewed' : 'no-session' });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    }
   }
 
   const { pathname, status, ok, body } = parsed.payload;

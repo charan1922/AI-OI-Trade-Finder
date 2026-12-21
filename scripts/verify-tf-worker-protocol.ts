@@ -6,6 +6,7 @@ import {
   isWorkerAlive,
   parseIngestPayload,
   tfLoginHold,
+  tfRenewalDue,
   verifyWorkerSecret,
 } from '@/lib/tf-live/worker-protocol';
 import {
@@ -173,7 +174,30 @@ async function loginHoldChecks(): Promise<void> {
   check('login alert: an unanswered expiry is announced again the next day', shouldAlertLoginHold('login-expired|v1|2026-10-30') === true);
 }
 
+function renewalChecks(): void {
+  const now = Date.UTC(2026, 11, 21, 12, 0);
+  const due = (remainingMs: number | null) =>
+    tfRenewalDue({ nowMs: now, loginExpiresAtMs: remainingMs == null ? null : now + remainingMs });
+  check('renewal: unknown expiry is never due', due(null) === false);
+  check('renewal: fresh 6h token is not due', due(6 * 3600_000) === false);
+  check('renewal: just outside the window is not due', due(2 * 3600_000 + 46 * 60_000) === false);
+  check('renewal: inside the window is due', due(2 * 3600_000 + 44 * 60_000) === true);
+  check('renewal: an hour left is due', due(3600_000) === true);
+  check('renewal: last 20 minutes is too late to open Chromium', due(19 * 60_000) === false);
+  check('renewal: already expired is never due', due(-3600_000) === false);
+
+  const session = parseIngestPayload({ sessionCookies: 'tradefinder_token=a.b.c; lt=a.b.c' });
+  check('session report parses', 'payload' in session && session.payload.kind === 'session');
+  check('empty session report is rejected', 'error' in parseIngestPayload({ sessionCookies: '' }));
+  check('non-string session report is rejected', 'error' in parseIngestPayload({ sessionCookies: 42 }));
+  check(
+    'oversized session report is rejected',
+    'error' in parseIngestPayload({ sessionCookies: 'x'.repeat(8_001) }),
+  );
+}
+
 main();
+renewalChecks();
 untrackedChecks();
 await loginHoldChecks();
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

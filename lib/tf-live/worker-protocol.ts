@@ -65,7 +65,11 @@ export function isWorkerAlive(lastSeenAtMs: number | null, nowMs: number): boole
  *  liveness ping when it saw nothing worth forwarding. */
 export type TfIngestPayload =
   | { kind: 'heartbeat' }
+  | { kind: 'session'; cookieHeader: string }
   | { kind: 'response'; pathname: string; status: number; ok: boolean; body: unknown };
+
+/** Same ceiling the store enforces on a pasted cookie header. */
+const MAX_COOKIE_HEADER_LENGTH = 8_000;
 
 /**
  * Validate an ingest body before any of it reaches the store layer. Returns a
@@ -83,6 +87,22 @@ export function parseIngestPayload(raw: unknown): { payload: TfIngestPayload } |
   const input = raw as Record<string, unknown>;
 
   if (input.heartbeat === true) return { payload: { kind: 'heartbeat' } };
+
+  // The worker reporting the cookie jar AFTER TradeFinder's own page renewed
+  // its token in-browser (see tfRenewalDue below). Shape only here — whether
+  // the jar actually carries a login, belongs to the same account, and is
+  // newer than the stored one is judged by the ingest route, which owns the
+  // stored session. The value is a credential: never log it.
+  if ('sessionCookies' in input) {
+    const cookieHeader = input.sessionCookies;
+    if (typeof cookieHeader !== 'string' || cookieHeader.length === 0) {
+      return { error: 'sessionCookies must be a non-empty string' };
+    }
+    if (cookieHeader.length > MAX_COOKIE_HEADER_LENGTH) {
+      return { error: `sessionCookies exceeds ${MAX_COOKIE_HEADER_LENGTH} characters` };
+    }
+    return { payload: { kind: 'session', cookieHeader } };
+  }
 
   const { pathname, status } = input;
   if (typeof pathname !== 'string' || pathname.length === 0) {
@@ -181,4 +201,41 @@ export function tfLoginHold(input: {
   if (loginExpiresAtMs == null || !Number.isFinite(loginExpiresAtMs) || nowMs < loginExpiresAtMs) return null;
   const capturing = lastSuccessAtMs != null && nowMs - lastSuccessAtMs <= CAPTURE_STALL_MS;
   return capturing ? null : 'login-expired';
+}
+
+/**
+ * When a brief off-hours browser visit is due purely to renew the login.
+ *
+ * WHY: TradeFinder's login JWT lives 6 hours (lib/tf-live/parse-curl.ts), and
+ * its own frontend renews it in-page — a SessionRenewal component checks every
+ * minute and, once less than half the token's life remains, POSTs
+ * /api_be/auth/revalidate and stores the fresh token in the
+ * tradefinder_token/lt cookies (verified in tradefinder.in's public JS
+ * bundles, 2026-12-21). That renewal already happens inside the worker's
+ * Chromium during capture; it was simply thrown away when the context closed
+ * at 15:30, so the stored paste was always expired by the next morning and
+ * the operator had to paste a fresh cURL daily.
+ *
+ * The chain that removes the daily paste: before the stored token expires,
+ * open the page briefly (the page renews itself), have the worker report the
+ * renewed jar back, and store it. Each renewal mints a token good for another
+ * ~6 hours, so a visit roughly every 3 hours keeps the login alive
+ * indefinitely — the same thing leaving a TradeFinder tab open would do.
+ *
+ * Window: opens 2h45m before expiry (inside the frontend's half-life rule for
+ * a 6h token, with margin for the worker's 60s poll and page load) and closes
+ * 20 minutes before expiry — after that, opening Chromium risks the
+ * signed-out-page wedge (2026-10-16/29) for a renewal that may no longer be
+ * accepted, and the existing expiry alert + fresh paste is the honest path.
+ * Unknown expiry is never due: without an exp there is nothing to schedule
+ * against, and capture behaves exactly as before.
+ */
+export const TF_RENEWAL_WINDOW_START_MS = 2 * 3600_000 + 45 * 60_000;
+export const TF_RENEWAL_WINDOW_END_MS = 20 * 60_000;
+
+export function tfRenewalDue(input: { nowMs: number; loginExpiresAtMs: number | null }): boolean {
+  const { nowMs, loginExpiresAtMs } = input;
+  if (loginExpiresAtMs == null || !Number.isFinite(loginExpiresAtMs)) return false;
+  const remainingMs = loginExpiresAtMs - nowMs;
+  return remainingMs <= TF_RENEWAL_WINDOW_START_MS && remainingMs > TF_RENEWAL_WINDOW_END_MS;
 }

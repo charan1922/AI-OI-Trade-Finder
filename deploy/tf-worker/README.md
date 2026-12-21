@@ -40,8 +40,22 @@ node worker.mjs
 
 Keep it running under systemd with `Restart=always` so a crash recovers without
 a human. The worker is stateless: it re-reads cookies, page list and cadence
-from the main app every 60s. A changed value closes and reopens Chromium, so a
-fresh "Copy as cURL" paste or an added capture page takes effect within one poll.
+from the main app every 60s. A fresh "Copy as cURL" paste (a new cookie
+version) or an added capture page closes and reopens Chromium within one poll.
+
+## Login renewal (no more daily paste)
+
+TradeFinder's login token lives 6 hours, and its own frontend renews it
+in-page once half its life remains. The worker reports that renewed cookie
+jar back to the main app (which only stores a same-account, strictly newer
+login), and off-hours the main app asks for brief `renewal` visits before the
+stored token expires — open the page, let it renew itself, report, close.
+Each renewal is good for another ~6 hours, so the chain keeps the login alive
+across nights and weekends. One fresh paste is still needed to start the
+chain, and again if it ever breaks (worker down past expiry, plan change,
+TradeFinder revoking the session): the existing expiry alert covers that.
+Deploying this needs the worker file copied over once; after that, renewal
+behaviour is driven by the main app's config like everything else.
 
 ### systemd unit
 

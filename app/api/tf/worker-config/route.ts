@@ -28,8 +28,9 @@ import {
   shouldAlertUntracked,
   shouldWorkerRun,
   withinCaptureWindow,
+  workerRestartPaused,
 } from '@/lib/tf-live/browser';
-import { CAPTURE_STALL_MS, tfLoginHold, type TfLoginHold } from '@/lib/tf-live/worker-protocol';
+import { CAPTURE_STALL_MS, tfLoginHold, tfRenewalDue, type TfLoginHold } from '@/lib/tf-live/worker-protocol';
 import { cookieHeaderToPlaywrightCookies, tfLoginExpiresAtMs } from '@/lib/tf-live/parse-curl';
 import {
   getLastTfSuccessAt,
@@ -81,14 +82,37 @@ export async function GET(req: Request): Promise<Response> {
         parkedCookieVersion: loginParkedFor(),
         cookieVersion,
       });
-    noteWorkerConfigServed(shouldWorkerRun() && loginHold() == null);
-    await healCaptureStall(cookieVersion);
+    const captureWanted = shouldWorkerRun() && loginHold() == null;
+    noteWorkerConfigServed(captureWanted);
+    // The stall heal judges CAPTURE runs only. A renewal visit (below) is a
+    // brief off-hours page open that may legitimately deliver no market
+    // data; letting it start the stall clock would park a healthy login.
+    if (captureWanted) await healCaptureStall(cookieVersion);
     const hold = loginHold();
     if (hold) await reportLoginHold(hold, loginExpiresAtMs, cookieVersion);
-    const shouldRun = shouldWorkerRun() && hold == null;
-    noteWorkerConfigServed(shouldRun);
+    const capture = shouldWorkerRun() && hold == null;
+    // Off-hours, open the page briefly before the login JWT expires so
+    // TradeFinder's own in-page renewal mints a fresh token, which the
+    // worker then reports back (see tfRenewalDue). Never on a held/parked
+    // login, and never into a restart pause.
+    const renewal =
+      !capture &&
+      hold == null &&
+      !workerRestartPaused() &&
+      cookieHeader != null &&
+      tfRenewalDue({ nowMs: Date.now(), loginExpiresAtMs });
+    const mode = capture ? 'capture' : renewal ? 'renewal' : 'off';
+    noteWorkerConfigServed(capture);
     return NextResponse.json({
-      shouldRun,
+      shouldRun: mode !== 'off',
+      mode,
+      // The paste's identity. The worker keys its reopen decision on this,
+      // not on cookie values, so a renewal it reported back (same version)
+      // does not make it close and reopen Chromium mid-capture.
+      cookieVersion,
+      // Baseline for the worker's renewal report: only a jar whose login
+      // expires LATER than this is worth sending back.
+      loginExpiresAtMs,
       // Empty rather than an error when nothing is pasted yet — mirrors the old
       // in-process "nothing configured — nothing to do" no-op.
       cookies: cookieHeader ? cookieHeaderToPlaywrightCookies(cookieHeader, SITE_URL) : [],

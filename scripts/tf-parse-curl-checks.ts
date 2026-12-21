@@ -13,6 +13,7 @@ import {
   hasSessionCookie,
   SESSION_COOKIE_NAME,
   tfLoginExpiresAtMs,
+  tfLoginIdentity,
   unescapeCmdCaret,
 } from '../lib/tf-live/parse-curl';
 
@@ -160,4 +161,15 @@ export function runTfParseCurlChecks(check: CheckFn): void {
   check('login expiry: a token without exp is unknown', tfLoginExpiresAtMs(`lt=${jwt({ iat: 1 })}`) === null);
   check('login expiry: the legacy next-auth cookie alone is unknown', tfLoginExpiresAtMs('__Secure-next-auth.session-token=abc') === null);
   check('login expiry: nothing stored is unknown', tfLoginExpiresAtMs(null) === null);
+
+  // ── login identity, for accepting a worker-reported renewal ──────────────
+  check('login identity: reads user_id', tfLoginIdentity(`lt=${jwt({ user_id: 'u1', exp: 1 })}`) === 'u1');
+  check('login identity: falls back to email', tfLoginIdentity(`lt=${jwt({ email: 'a@b.c', exp: 1 })}`) === 'a@b.c');
+  check('login identity: no identity claims is unknown', tfLoginIdentity(`lt=${jwt({ exp: 1 })}`) === null);
+  check('login identity: nothing stored is unknown', tfLoginIdentity(null) === null);
+  check(
+    'login identity: comes from the latest-expiring token, like the expiry',
+    tfLoginIdentity(`tradefinder_token=${jwt({ user_id: 'old', exp: 100 })}; lt=${jwt({ user_id: 'new', exp: 200 })}`) ===
+      'new',
+  );
 }
