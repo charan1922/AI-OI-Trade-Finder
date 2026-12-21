@@ -4,8 +4,10 @@ import {
   captureStallVerdict,
   WORKER_SECRET_HEADER,
   isWorkerAlive,
+  judgeRenewedSession,
   parseIngestPayload,
   tfLoginHold,
+  tfRenewalDue,
   verifyWorkerSecret,
 } from '@/lib/tf-live/worker-protocol';
 import {
@@ -173,7 +175,64 @@ async function loginHoldChecks(): Promise<void> {
   check('login alert: an unanswered expiry is announced again the next day', shouldAlertLoginHold('login-expired|v1|2026-10-30') === true);
 }
 
+function renewalChecks(): void {
+  const now = Date.UTC(2026, 11, 21, 12, 0);
+  const due = (remainingMs: number | null) =>
+    tfRenewalDue({ nowMs: now, loginExpiresAtMs: remainingMs == null ? null : now + remainingMs });
+  check('renewal: unknown expiry is never due', due(null) === false);
+  check('renewal: fresh 6h token is not due', due(6 * 3600_000) === false);
+  check('renewal: just outside the window is not due', due(2 * 3600_000 + 46 * 60_000) === false);
+  check('renewal: inside the window is due', due(2 * 3600_000 + 44 * 60_000) === true);
+  check('renewal: an hour left is due', due(3600_000) === true);
+  check('renewal: last 20 minutes is too late to open Chromium', due(19 * 60_000) === false);
+  check('renewal: already expired is never due', due(-3600_000) === false);
+
+  const session = parseIngestPayload({ sessionCookies: 'tradefinder_token=a.b.c; lt=a.b.c' });
+  check('session report parses', 'payload' in session && session.payload.kind === 'session');
+  check('empty session report is rejected', 'error' in parseIngestPayload({ sessionCookies: '' }));
+  check('non-string session report is rejected', 'error' in parseIngestPayload({ sessionCookies: 42 }));
+  check(
+    'oversized session report is rejected',
+    'error' in parseIngestPayload({ sessionCookies: 'x'.repeat(8_001) }),
+  );
+
+  // ── accepting a worker-reported renewal (judgeRenewedSession) ──
+  type RenewalInput = Parameters<typeof judgeRenewedSession>[0];
+  const hour = 3600_000;
+  const base: RenewalInput = {
+    nowMs: now,
+    hasStoredPaste: true,
+    reportedHasLoginCookie: true,
+    reportedExpiresAtMs: now + 6 * hour,
+    storedExpiresAtMs: now + 2 * hour,
+    reportedAccount: 'u1',
+    storedAccount: 'u1',
+  };
+  const verdict = (over: Partial<RenewalInput>) => judgeRenewedSession({ ...base, ...over });
+  const reason = (over: Partial<RenewalInput>) => {
+    const v = verdict(over);
+    return v.accept ? 'accepted' : v.reason;
+  };
+  check('renewal accept: same account, later expiry is stored', verdict({}).accept === true);
+  check('renewal accept: nothing pasted is refused', reason({ hasStoredPaste: false }) === 'no-paste');
+  check('renewal accept: a jar without a login cookie is refused', reason({ reportedHasLoginCookie: false }) === 'no-login-cookie');
+  check('renewal accept: unknown expiry is refused', reason({ reportedExpiresAtMs: null }) === 'no-expiry');
+  check('renewal accept: an expired token is refused', reason({ reportedExpiresAtMs: now - 1 }) === 'already-expired');
+  check('renewal accept: an expiry past 12h is refused', reason({ reportedExpiresAtMs: now + 12 * hour }) === 'expiry-too-far');
+  check('renewal accept: an equal expiry is not newer', reason({ reportedExpiresAtMs: now + 2 * hour }) === 'not-newer');
+  check('renewal accept: an older expiry never rolls the login back', reason({ storedExpiresAtMs: now + 7 * hour }) === 'not-newer');
+  check('renewal accept: stored expiry unknown, a future one is stored', verdict({ storedExpiresAtMs: null }).accept === true);
+  check('renewal accept: a different account is refused', reason({ reportedAccount: 'u2' }) === 'different-account');
+  check(
+    'renewal accept: NO account claim on either token is accepted (claim names unverified — must not silently kill renewal)',
+    verdict({ reportedAccount: null, storedAccount: null }).accept === true,
+  );
+  check('renewal accept: account on the report only is refused', reason({ storedAccount: null }) === 'account-unknown');
+  check('renewal accept: account on the stored paste only is refused', reason({ reportedAccount: null }) === 'account-unknown');
+}
+
 main();
+renewalChecks();
 untrackedChecks();
 await loginHoldChecks();
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

@@ -145,6 +145,34 @@ export async function getTfBrowserCookies(): Promise<string | null> {
   return row ? decryptValue(row.encryptedCookies) : null;
 }
 
+/** Store a jar the worker reported back after TradeFinder's page renewed its
+ *  own token in-browser. Deliberately does NOT touch updatedAt: that timestamp
+ *  is the paste's identity (cookieVersion) — a renewal is the same login
+ *  continuing, not a new paste, so it must neither lift a logged-out park nor
+ *  make the worker reopen Chromium to apply cookies it already holds.
+ *  Conditional on `expectedUpdatedAt` (the paste version the caller judged
+ *  against): a fresh paste landing mid-report must never be overwritten by a
+ *  renewal of the login it replaced. Returns false when no paste exists to
+ *  renew, or the paste changed under us. */
+export async function saveRenewedTfBrowserCookies(
+  cookieHeader: string,
+  expectedUpdatedAt: string | null,
+): Promise<boolean> {
+  if (!cookieHeader || cookieHeader.length > MAX_TOKEN_LENGTH) {
+    throw new Error('cookie header is empty or too large');
+  }
+  await ensureTables();
+  const changed = await prisma.$executeRawUnsafe(
+    `UPDATE tf_browser_session
+        SET encryptedCookies = ?, verifiedAt = ?, lastError = NULL
+      WHERE id = 1 AND updatedAt IS ?`,
+    encryptValue(cookieHeader),
+    new Date().toISOString(),
+    expectedUpdatedAt
+  );
+  return Number(changed) > 0;
+}
+
 export async function getTfBrowserSessionStatus(): Promise<TfBrowserSessionStatus> {
   await ensureTables();
   const rows = (await prisma.$queryRawUnsafe(

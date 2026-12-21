@@ -16,8 +16,20 @@ import { NextResponse } from 'next/server';
 import { sendCriticalAlert } from '@/lib/auto-trade/alerts';
 import { noteCaptureFailure, noteCaptureSuccess, noteWorkerForward, noteWorkerSeen } from '@/lib/tf-live/browser';
 import { classifyTfResponse, endpointTagFor, failureAlarmMessage } from '@/lib/tf-live/ingest';
-import { recordTfBrowserOutcome, recordTfLiveCapture } from '@/lib/tf-live/store';
-import { parseIngestPayload, verifyWorkerSecret, WORKER_SECRET_HEADER } from '@/lib/tf-live/worker-protocol';
+import { hasSessionCookie, tfLoginExpiresAtMs, tfLoginIdentity } from '@/lib/tf-live/parse-curl';
+import {
+  getTfBrowserCookies,
+  getTfBrowserSessionStatus,
+  recordTfBrowserOutcome,
+  recordTfLiveCapture,
+  saveRenewedTfBrowserCookies,
+} from '@/lib/tf-live/store';
+import {
+  judgeRenewedSession,
+  parseIngestPayload,
+  verifyWorkerSecret,
+  WORKER_SECRET_HEADER,
+} from '@/lib/tf-live/worker-protocol';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -42,6 +54,44 @@ export async function POST(req: Request): Promise<Response> {
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
   if (parsed.payload.kind === 'heartbeat') {
     return NextResponse.json({ success: true, stored: false, reason: 'heartbeat' });
+  }
+
+  if (parsed.payload.kind === 'session') {
+    // The worker reporting the jar after TradeFinder's page renewed its own
+    // token in-browser. Accepted only as a strict continuation of the stored
+    // login (judgeRenewedSession), so a stale worker context can never roll
+    // the login backwards or sideways. The cookie value itself is never
+    // logged or echoed — only the reason and the expiry.
+    try {
+      const reported = parsed.payload.cookieHeader;
+      // ORDER MATTERS: the paste version first, the cookies second. The store
+      // write is conditional on this version, so a paste landing between the
+      // two reads fails that condition instead of being overwritten by a
+      // renewal judged against the login it replaced.
+      const session = await getTfBrowserSessionStatus();
+      const stored = await getTfBrowserCookies();
+      const reportedExpiresAtMs = tfLoginExpiresAtMs(reported);
+      const verdict = judgeRenewedSession({
+        nowMs: Date.now(),
+        hasStoredPaste: stored != null,
+        reportedHasLoginCookie: hasSessionCookie(reported),
+        reportedExpiresAtMs,
+        storedExpiresAtMs: tfLoginExpiresAtMs(stored),
+        reportedAccount: tfLoginIdentity(reported),
+        storedAccount: tfLoginIdentity(stored),
+      });
+      if (!verdict.accept) {
+        console.warn(`[tf_ingest] renewed TradeFinder login NOT stored: ${verdict.reason}`);
+        return NextResponse.json({ success: true, stored: false, reason: verdict.reason });
+      }
+      const saved = await saveRenewedTfBrowserCookies(reported, session.updatedAt);
+      const expiry = reportedExpiresAtMs != null ? new Date(reportedExpiresAtMs).toISOString() : 'unknown';
+      if (saved) console.log(`[tf_ingest] renewed TradeFinder login stored (expires ${expiry})`);
+      else console.warn('[tf_ingest] renewed TradeFinder login NOT stored: paste-changed');
+      return NextResponse.json({ success: true, stored: saved, reason: saved ? 'session-renewed' : 'paste-changed' });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    }
   }
 
   const { pathname, status, ok, body } = parsed.payload;

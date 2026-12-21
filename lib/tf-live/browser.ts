@@ -200,6 +200,14 @@ export function noteWorkerSeen(): void {
  * version behaved (its 60s watchdog relaunched it). Stop remains an off-hours
  * testing control, not a market-hours kill switch. Not changed here.
  */
+/** True during the brief forced-closed window after a Restart / stall heal.
+ *  A renewal visit must respect it too, or it would reopen Chromium into the
+ *  very wedge the pause exists to clear. */
+export function workerRestartPaused(): boolean {
+  const s = state();
+  return s.restartUntilMs != null && Date.now() < s.restartUntilMs;
+}
+
 export function shouldWorkerRun(): boolean {
   const s = state();
   if (s.restartUntilMs != null && Date.now() < s.restartUntilMs) return false;
