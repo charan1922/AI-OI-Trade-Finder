@@ -155,6 +155,9 @@ jobs:
       # baseline, sub-1.0 TF R structurally unreachable, frozen R rejected,
       # missing evidence rejected, and the trailing stop tighten-only.
       - run: pnpm exec tsx scripts/verify-tf-selector.ts
+      # /live display guards (pure): expired TAKE after the entry window, rank
+      # gaps explained, illiquid reasons, no fake ₹0 Cr, stale-heatmap label.
+      - run: pnpm exec tsx scripts/verify-live-display.ts
       # DB-free contract for AI context/tool selection: management passes see
       # only held-symbol signals and one authoritative held plan; commentary
       # cards match that context; global blockers suppress entry tools; MiMo

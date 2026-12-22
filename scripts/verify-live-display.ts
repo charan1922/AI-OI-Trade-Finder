@@ -5,7 +5,7 @@ import {
   illiquidReason,
   missingRanks,
   verdictExpiry,
-} from '../app/live/_lib/display-guards.ts';
+} from '../app/live/_lib/display-guards';
 
 // TAKE expiry: post-close and past entry window; live inside window.
 assert.ok(verdictExpiry(15 * 60 + 35, 660)?.includes('expired'));
