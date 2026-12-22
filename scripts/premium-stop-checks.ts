@@ -506,6 +506,22 @@ export function runPremiumStopChecks(check: CheckFn): void {
     `₹${farOff.chartStopRisk?.riskPerLot}`
   );
   check('stop-risk switch off: an unmodellable risk (no live spot) no longer refuses', checkEntryGates(off({ spot: null })).allow);
+  // Real money enforces it regardless of the switch (operator 2026-12-22).
+  // Both live keys + broker funds are set so ONLY the stop-risk rule can refuse.
+  for (const mode of ['approval', 'live'] as const) {
+    const real = (over: Partial<EntryGateInput> = {}) => {
+      const g = passingGate({ liveEnvEnabled: true, brokerFundsAvailable: 100_000, ...over });
+      return { ...g, settings: { ...g.settings, mode }, enforceStopRisk: undefined };
+    };
+    const riskOnly = (v: { allow: boolean; reasons: string[] }) =>
+      !v.allow && v.reasons.length > 0 && v.reasons.every((r) => /chart stop|risk/i.test(r));
+    const inBudget = checkEntryGates(real());
+    check(`stop-risk in ${mode}: an in-budget trade is still allowed`, inBudget.allow, inBudget.reasons.join('; '));
+    const over = checkEntryGates(real({ slSpot: 2871 }));
+    check(`stop-risk in ${mode}: an over-budget chart stop is REFUSED with the switch off`, riskOnly(over), over.reasons.join('; '));
+    const blind = checkEntryGates(real({ spot: null }));
+    check(`stop-risk in ${mode}: an unmodellable risk (no live spot) is REFUSED`, riskOnly(blind), blind.reasons.join('; '));
+  }
   check('stop-risk switch off: too little size at the ask is STILL refused (liquidity)', refused(off({ askQty: 199 })));
   check('stop-risk switch off: a wide option spread is STILL refused (liquidity)', refused(off({ spreadPct: 9 })));
   check('stop-risk switch off: a plan with no spot stop is STILL refused (open-trade stops stay)', refused(off({ hasSlSpot: false })));

@@ -257,9 +257,11 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     // ENTRY_STOP_RISK_GATE off (operator 2026-11-19): the modelled risk is still
     // computed and recorded on the verdict, but neither an over-budget figure nor
     // an unmodellable one refuses the entry. Liquidity checks below still apply.
-    // One switch for every mode: turning this on for approval/live is the
-    // operator's call (CLAUDE.md: "Do not turn it back on without the operator").
-    const enforceStopRisk = x.enforceStopRisk ?? ENTRY_STOP_RISK_GATE;
+    // Real money always enforces it (operator 2026-12-22, PR 46): approval and
+    // live refuse a lot whose modelled loss at the chart stop tops the per-lot
+    // budget, or whose risk cannot be modelled. Paper follows the switch.
+    const enforceStopRisk =
+      x.enforceStopRisk ?? (ENTRY_STOP_RISK_GATE || s.mode === 'approval' || s.mode === 'live');
     if (!modelled.ok) {
       if (enforceStopRisk) reasons.push(`risk at the chart stop cannot be computed (${modelled.reason}) — failing closed`);
     } else {
