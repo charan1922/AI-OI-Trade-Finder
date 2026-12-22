@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { requestFyersData } from './client';
 import type { FyersLane } from './budget';
 import type { MarketFeedQuote, MarketFeedResponse } from '@/lib/market-data/common';
+import { bookSpreadPct } from '@/lib/market-data/book-spread';
 
 /** Legacy index keys are internal identifiers, not tokens sent to Fyers. */
 export const INDEX_SYMBOLS: Record<number, string> = {
@@ -64,8 +65,8 @@ export function spreadFromDepth(q: MarketFeedQuote): { bid: number; ask: number;
   if (bids.length === 0 || asks.length === 0) return null;
   const bid = Math.max(...bids);
   const ask = Math.min(...asks);
-  if (ask < bid) return null;
-  return { bid, ask, spreadPct: ((ask - bid) / ((ask + bid) / 2)) * 100 };
+  const spreadPct = bookSpreadPct(bid, ask);
+  return spreadPct == null ? null : { bid, ask, spreadPct };
 }
 
 host.__fyersDepthRequests ??= new Map();

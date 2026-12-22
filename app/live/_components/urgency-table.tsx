@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import type { BreakoutGrade } from '@/lib/breakout';
 import { setupScore, type SetupVerdict } from '../_lib/setup-score';
 import type { LiveUrgencyRow } from '../_lib/types';
+import { fmtCrGuard, illiquidLabel, SPREAD_NOT_CHECKED_HELP } from '../_lib/display-guards';
 
 const num = (n: number | null, d = 2): string => (n == null ? '—' : n.toFixed(d));
 
@@ -20,10 +21,7 @@ function fmtCompact(n: number | null): string {
 }
 
 /** ₹ Crore value (already in Cr): whole Cr above 100, one decimal below. */
-function fmtCr(n: number | null | undefined): string {
-  if (n == null || n <= 0) return '—';
-  return n >= 100 ? `₹${Math.round(n)}Cr` : `₹${n.toFixed(1)}Cr`;
-}
+const fmtCr = fmtCrGuard; // 0/NaN = unavailable, never ₹0 Cr
 
 /** Exact integer with Indian grouping (e.g. 72,706) — for NSE OI / volume counts,
  *  shown verbatim as NSE reports them (never abbreviated). */
@@ -196,8 +194,8 @@ function simpleSetupReason(reason: string): string {
   if (reason === 'price down + ask-heavy book (supply)')
     return '↘ Price is falling and more sellers are waiting than buyers.';
   if (reason === 'price & book not aligned') return '⚠ Price and buyer/seller pressure do not agree yet.';
-  if (reason === 'no order book' || reason === 'direction unavailable')
-    return '○ There is not enough live buy-and-sell data yet.';
+  if (reason === 'no order book') return `○ ${SPREAD_NOT_CHECKED_HELP}`;
+  if (reason === 'direction unavailable') return '○ There is not enough live buy-and-sell data yet.';
   if (reason.includes('too wide')) return '⚠ Buy and sell prices are too far apart, so trading may cost more.';
   if (reason.startsWith('liquid')) return '✓ Easy to trade right now: the buy/sell price gap is small.';
   if (reason.startsWith('OI building')) return '⚡ New positions are being added quickly, showing fresh interest.';
@@ -211,7 +209,7 @@ function simpleSetupReason(reason: string): string {
   return reason.replace('OI level unknown (no baseline)', 'Position data is not available yet.');
 }
 
-function SetupBadge({ v }: { v: SetupVerdict }) {
+function SetupBadge({ v, row }: { v: SetupVerdict; row?: LiveUrgencyRow }) {
   const s = SETUP_STYLE[v.level];
   const arrow = v.bias === 'bullish' ? '\u2191' : v.bias === 'bearish' ? '\u2193' : null;
   return (
@@ -220,7 +218,7 @@ function SetupBadge({ v }: { v: SetupVerdict }) {
         tabIndex={0}
         className={`inline-flex cursor-default items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${s.cls}`}
       >
-        <span>{s.label}</span>
+        <span>{v.level === 'illiquid' && row ? illiquidLabel(row.spreadPct) : s.label}</span>
         {arrow != null && <span aria-hidden="true">{arrow}</span>}
       </span>
     </SignalTooltip>
@@ -492,7 +490,7 @@ type SortKey =
   | 'nseUnderlyingValue'
   | 'tfRFactor';
 /** `origRank` = the row's 1-based position in the incoming watchlist (= NSE Movers order). */
-type Row = LiveUrgencyRow & { verdict: SetupVerdict; origRank: number; spreadFromFut: boolean };
+type Row = LiveUrgencyRow & { verdict: SetupVerdict; origRank: number; spreadFromFut: boolean; spreadFromSnap: boolean };
 
 // ── Sticky-table styling (opaque backgrounds required on sticky cells so scrolled
 //    content never shows through; color-mix keeps zebra/hover states theme-correct
@@ -583,6 +581,17 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
   // 'rank' is still one click away for the /nse/movers ordering.
   const [sortKey, setSortKey] = useState<SortKey>('sinceEntryPct');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  // Last-good spread/TF R per symbol with time — blanks say what was last seen.
+  const [lastGoodState, setLastGoodState] = useState<{ rows: LiveUrgencyRow[]; map: Map<string, { spreadPct?: number; at: string }> }>({ rows: [], map: new Map() });
+  if (lastGoodState.rows !== rows) {
+    const map = new Map(lastGoodState.map);
+    for (const r of rows) {
+      const spread = r.spreadPct ?? r.futSpreadPct ?? r.snapSpreadPct;
+      if (spread != null) map.set(r.symbol, { spreadPct: spread, at: new Date().toLocaleTimeString('en-IN', { hour12: false }) });
+    }
+    setLastGoodState({ rows, map });
+  }
+  const lastGood = lastGoodState.map;
 
   const onSort = (key: SortKey) => {
     if (key === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -597,11 +606,15 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
       // Fyers quotes carry no stock order book, so the equity spread is always empty and
       // every row read "Illiquid". Fall back to the FUTURES book spread for this table only
       // (the scanner keeps its own equity-book gate) and say so in the tooltip.
+      // Then the stock's own book from the 5-min batched quotes snapshot (names
+      // outside the priority set) — same call, no extra Fyers request.
       const spreadFromFut = r.spreadPct == null && r.futSpreadPct != null;
-      const shown = { ...r, spreadPct: r.spreadPct ?? r.futSpreadPct ?? null };
+      const spreadFromSnap = r.spreadPct == null && !spreadFromFut && r.snapSpreadPct != null;
+      const shown = { ...r, spreadPct: r.spreadPct ?? r.futSpreadPct ?? r.snapSpreadPct ?? null };
       const verdict = setupScore(shown);
       if (spreadFromFut) verdict.reasons[0] = `${verdict.reasons[0]} — futures order book`;
-      return { ...shown, verdict, origRank: i + 1, spreadFromFut };
+      if (spreadFromSnap) verdict.reasons[0] = `${verdict.reasons[0]} — stock order book, 5-min snapshot`;
+      return { ...shown, verdict, origRank: i + 1, spreadFromFut, spreadFromSnap };
     });
     const dir = sortDir === 'asc' ? 1 : -1;
     return withVerdict.sort((a, b) => {
@@ -887,7 +900,7 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
               </td>
               <td className="px-2 py-1">
                 <div className="flex items-center gap-1">
-                  <SetupBadge v={r.verdict} />
+                  <SetupBadge v={r.verdict} row={r} />
                   {r.verdict.extended && (
                     <span
                       className="inline-block rounded bg-orange-500/15 px-1 py-0.5 text-[9px] font-semibold text-orange-700 dark:text-orange-300"
@@ -918,9 +931,23 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
               </td>
               <td
                 className={`px-1.5 py-0.5 text-right font-medium tabular-nums ${spreadCls(r.spreadPct)}`}
-                title={r.spreadFromFut ? "Spread of the stock's futures order book (the stock's own book isn't on this feed)" : undefined}
+                title={
+                  r.spreadPct != null
+                    ? r.spreadFromFut
+                      ? "Spread of the stock's futures order book (the stock's own book isn't on this feed)"
+                      : r.spreadFromSnap
+                        ? `Spread of the stock's own order book from the price snapshot read at ${r.snapSpreadAtMs != null ? new Date(r.snapSpreadAtMs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) : '—'} IST (refreshed each 5-min cycle). Display only.`
+                        : undefined
+                    : lastGood.get(r.symbol)?.spreadPct != null
+                      ? `Last spread this page saw, at ${lastGood.get(r.symbol)!.at}. ${SPREAD_NOT_CHECKED_HELP}`
+                      : SPREAD_NOT_CHECKED_HELP
+                }
               >
-                {r.spreadPct != null ? `${num(r.spreadPct, 3)}%${r.spreadFromFut ? 'ᶠ' : ''}` : '—'}
+                {r.spreadPct != null
+                  ? `${num(r.spreadPct, 3)}%${r.spreadFromFut ? 'ᶠ' : r.spreadFromSnap ? 'ˢ' : ''}`
+                  : lastGood.get(r.symbol)?.spreadPct != null
+                    ? `last ${num(lastGood.get(r.symbol)!.spreadPct!, 3)}% ${lastGood.get(r.symbol)!.at}`
+                    : 'not checked'}
               </td>
               <td className="px-2 py-1">
                 <Imbalance v={r.imbalance} />

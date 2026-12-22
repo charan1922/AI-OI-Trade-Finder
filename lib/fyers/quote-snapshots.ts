@@ -17,6 +17,11 @@ export interface QuoteSnapshot {
   low: number | null;
   prevClose: number | null;
   volume: number | null;
+  /** Best bid / best ask PRICES from the same quotes call (null = not sent).
+   *  DISPLAY ONLY (/live spread for names outside the priority set): the
+   *  scanner never reads them — it makes its own fresh depth call. */
+  bid: number | null;
+  ask: number | null;
 }
 
 let ready = false;
@@ -34,8 +39,17 @@ async function ensureTable(): Promise<void> {
       low       REAL,
       prevClose REAL,
       volume    REAL,
+      bid       REAL,
+      ask       REAL,
       PRIMARY KEY (symbol, date, tsMs)
     )`);
+  // Tables created before bid/ask (2026-12-22) gain the columns once. ADD
+  // COLUMN is a metadata-only change in SQLite — no table rewrite.
+  const cols = await prisma.$queryRawUnsafe<{ name: string }[]>(`PRAGMA table_info(fyers_quote_snapshots)`);
+  const have = new Set(cols.map((c) => c.name));
+  for (const col of ['bid', 'ask']) {
+    if (!have.has(col)) await prisma.$executeRawUnsafe(`ALTER TABLE fyers_quote_snapshots ADD COLUMN ${col} REAL`);
+  }
   ready = true;
 }
 
@@ -45,9 +59,9 @@ export async function recordQuoteSnapshots(date: string, rows: QuoteSnapshot[]):
   for (let i = 0; i < rows.length; i += 100) {
     const chunk = rows.slice(i, i + 100);
     await prisma.$executeRawUnsafe(
-      `INSERT OR REPLACE INTO fyers_quote_snapshots (symbol, date, tsMs, ltp, open, high, low, prevClose, volume)
-       VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
-      ...chunk.flatMap((r) => [r.symbol, date, r.tsMs, r.ltp, r.open, r.high, r.low, r.prevClose, r.volume])
+      `INSERT OR REPLACE INTO fyers_quote_snapshots (symbol, date, tsMs, ltp, open, high, low, prevClose, volume, bid, ask)
+       VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+      ...chunk.flatMap((r) => [r.symbol, date, r.tsMs, r.ltp, r.open, r.high, r.low, r.prevClose, r.volume, r.bid, r.ask])
     );
   }
   return rows.length;
@@ -79,6 +93,8 @@ export async function getLatestQuoteSnapshots(symbols: string[], date: string): 
       low: num(r.low),
       prevClose: num(r.prevClose),
       volume: num(r.volume),
+      bid: num(r.bid),
+      ask: num(r.ask),
     });
   }
   return out;
