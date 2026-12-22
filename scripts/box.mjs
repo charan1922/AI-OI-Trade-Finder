@@ -12,7 +12,7 @@
 // `aws ec2`, and this script needs the AWS CLI configured with an identity that
 // can start/stop the instance (run `aws configure` once; ap-south-1).
 //
-// The instance is resolved by its Elastic IP (13.127.17.18), which stays
+// The instance is resolved by its Elastic IP (<prod-host>), which stays
 // associated even while the box is stopped — so `box:start` finds it fine. Set
 // PROD_BOX_INSTANCE_ID to skip the lookup, or PROD_BOX_IP / AWS_REGION to point
 // elsewhere.
@@ -61,7 +61,7 @@ function resolveAwsBin() {
 const AWS_BIN = resolveAwsBin();
 
 const REGION = process.env.AWS_REGION || process.env.PROD_BOX_REGION || 'ap-south-1';
-const IP = process.env.PROD_BOX_IP || '13.127.17.18';
+const IP = process.env.PROD_BOX_IP; // set PROD_BOX_IP (scrubbed from repo 2026-12-22)
 const HEALTH_URL = process.env.PROD_BOX_URL || 'https://charan-projectr.duckdns.org/login';
 const cmd = (process.argv[2] || '').toLowerCase();
 const FORCE = process.argv.includes('--force');
@@ -139,6 +139,7 @@ function aws(args) {
 /** Resolve the instance id: explicit env wins, else look it up by Elastic IP. */
 function instanceId() {
   if (process.env.PROD_BOX_INSTANCE_ID) return process.env.PROD_BOX_INSTANCE_ID;
+  if (!IP) die('Set PROD_BOX_IP=<elastic-ip> or PROD_BOX_INSTANCE_ID=i-xxxx (IP scrubbed from repo 2026-12-22).');
   const out = aws([
     'ec2',
     'describe-instances',

@@ -855,6 +855,10 @@ model TfGateObservation {
   ltp              Float?
   picked           Int
   door2Eligible    Int
+  boardAgeMin      Float?
+  deltaRSpanMin    Float?
+  door             String?
+  entryKind        String?
   recordedAt       String
 
   @@id([date, bucketTs, symbol])

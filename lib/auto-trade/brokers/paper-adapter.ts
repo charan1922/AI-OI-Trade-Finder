@@ -17,6 +17,10 @@ import {
   type PlacedOrder,
 } from './adapter';
 
+/** Paper fills pay a slippage haircut beyond the touch (audit 2026-12-22):
+ *  full-qty fills exactly at bid/ask overstate live results. */
+export const PAPER_SLIPPAGE_PCT = 0.5;
+
 export class PaperAdapter implements BrokerAdapter {
   readonly id = 'paper' as const;
 
@@ -32,7 +36,8 @@ export class PaperAdapter implements BrokerAdapter {
         false
       );
     }
-    const fill = ticket.side === 'BUY' ? (quote.ask ?? quote.ltp) : (quote.bid ?? quote.ltp);
+    const touch = ticket.side === 'BUY' ? (quote.ask ?? quote.ltp) : (quote.bid ?? quote.ltp);
+    const fill = Math.round(touch * (ticket.side === 'BUY' ? 1 + PAPER_SLIPPAGE_PCT / 100 : 1 - PAPER_SLIPPAGE_PCT / 100) * 100) / 100;
     return {
       brokerOrderId: `paper-${ticket.idemKey}`,
       immediateFillPrice: fill,

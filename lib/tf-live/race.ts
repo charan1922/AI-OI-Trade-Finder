@@ -134,6 +134,8 @@ export interface TfRunnerAt {
    * collapse, because the selector REJECTS flat and must also reject unknown.
    */
   deltaR: number | null;
+  /** Actual minutes spanned by deltaR (now − ago board); null when unknown. */
+  deltaRSpanMin?: number | null;
   pctChange: number | null;
 }
 
@@ -151,6 +153,25 @@ export interface TfRaceAt {
  *  the span over which a frozen board separates from a still-building one — see
  *  the design note in docs/superpowers/specs/2026-08-13-tf-rfactor-selector-design.md. */
 export const DELTA_R_LOOKBACK_MIN = 30;
+
+/** Max extra minutes the deltaR baseline may lag the lookback point. After a
+ *  capture stall the "30-min" rate silently spanned 60–90 min (audit
+ *  2026-12-22); beyond this the rate is UNKNOWN (null), never stretched. */
+export const DELTA_R_MAX_LAG_MIN = 15;
+
+function agoBoard(boards: TfBoardAt[], asOfMinuteIST: number, lookbackMin: number): TfBoardAt | null {
+  const target = asOfMinuteIST - lookbackMin;
+  const ago = [...boards].reverse().find((b) => b.minuteIST <= target) ?? null;
+  return ago && ago.minuteIST >= target - DELTA_R_MAX_LAG_MIN ? ago : null;
+}
+
+/** Dedupe a scored board by symbol, keeping the highest R (input sorted
+ *  desc). Duplicate TF rows used to eat rank slots — rank #8 missing,
+ *  duplicate #3 on /live (audit 2026-12-22). */
+export function dedupeScored<T extends { symbol: string }>(scored: T[]): T[] {
+  const seen = new Set<string>();
+  return scored.filter((r) => (seen.has(r.symbol) ? false : (seen.add(r.symbol), true)));
+}
 
 const EMPTY_RACE_AT: TfRaceAt = {
   available: false,
@@ -208,6 +229,7 @@ export async function getTfBoardsForDate(date: string): Promise<TfBoardAt[]> {
         .filter((r): r is typeof r & { rFactor: number } => r.rFactor != null && Number.isFinite(r.rFactor))
         .map((r) => ({ symbol: r.symbol.toUpperCase(), rFactor: r.rFactor, pctChange: r.pctChange }))
         .sort((a, b) => b.rFactor - a.rFactor);
+      scored = dedupeScored(scored);
     } catch {
       continue; // a malformed capture contributes nothing, never a crash
     }
@@ -263,7 +285,7 @@ export function raceAtMinute(
   const now = upTo[upTo.length - 1];
   if (now.minuteIST === baseline.minuteIST) return EMPTY_RACE_AT;
 
-  const ago = [...upTo].reverse().find((b) => b.minuteIST <= asOfMinuteIST - lookbackMin) ?? null;
+  const ago = agoBoard(upTo, asOfMinuteIST, lookbackMin);
 
   const runners: TfRunnerAt[] = [];
   for (const [symbol, rankNow] of now.rank) {
@@ -282,6 +304,7 @@ export function raceAtMinute(
       rFactorNow,
       rFactorAgo,
       deltaR: rFactorAgo == null ? null : rFactorNow - rFactorAgo,
+      deltaRSpanMin: ago ? now.minuteIST - ago.minuteIST : null,
       pctChange: now.pctChange.get(symbol) ?? null,
     });
   }
@@ -319,6 +342,8 @@ export function tfCandidatesAtMinute(
 ): TfRaceAt {
   const guard = raceAtMinute(boards, asOfMinuteIST, topN, lookbackMin);
   if (!guard.available) return guard;
+  // Deliberate (operator rule): TF top-N first, eligibility filter second —
+  // the card and engine judge the same top-10 set. Do not reorder.
   const board = boardAtMinute(boards, asOfMinuteIST, topN, lookbackMin);
   return { ...board, baselineMinuteIST: guard.baselineMinuteIST, runners: board.runners.filter((r) => eligible.has(r.symbol)) };
 }
@@ -355,7 +380,7 @@ export function boardAtMinute(
 
   const baseline = upTo.find((b) => b.minuteIST >= WINDOW_START_MIN && b.spread >= MIN_SPREAD_SYMBOLS);
   const now = upTo[upTo.length - 1];
-  const ago = [...upTo].reverse().find((b) => b.minuteIST <= asOfMinuteIST - lookbackMin) ?? null;
+  const ago = agoBoard(upTo, asOfMinuteIST, lookbackMin);
 
   const runners: TfRunnerAt[] = [];
   for (const [symbol, rankNow] of now.rank) {
@@ -373,6 +398,7 @@ export function boardAtMinute(
       rFactorNow,
       rFactorAgo,
       deltaR: rFactorAgo == null ? null : rFactorNow - rFactorAgo,
+      deltaRSpanMin: ago ? now.minuteIST - ago.minuteIST : null,
       pctChange: now.pctChange.get(symbol) ?? null,
     });
   }
@@ -421,8 +447,9 @@ export async function getTfRaceForWindow(date: string, maxRank = 20, limit = 20)
       try {
         scored = parseBoardCapture(capture.endpoint, JSON.parse(capture.payloadJson))
           .filter((r): r is typeof r & { rFactor: number } => r.rFactor != null)
-          .map((r) => ({ symbol: r.symbol, rFactor: r.rFactor }))
+          .map((r) => ({ symbol: r.symbol.toUpperCase(), rFactor: r.rFactor }))
           .sort((a, b) => b.rFactor - a.rFactor);
+        scored = dedupeScored(scored);
       } catch {
         /* a malformed capture just contributes an empty board, not a crash */
       }

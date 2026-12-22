@@ -26,7 +26,7 @@ interface Settings {
   optionStopPct: number;
   maxRiskPerLotRupees: number;
   dailyLossHaltRupees: number;
-  profitTargetMode: 'per_trade' | 'per_lot';
+  profitTargetMode: 'per_trade' | 'per_lot' | 'off';
   profitTargetRupees: number;
   approvalTtlMin: number;
   /** Entry window + forced square-off, IST minutes from midnight (clamped server-side). */
@@ -675,6 +675,7 @@ export default function AutoTradePage() {
             options={[
               { value: 'per_trade', label: 'Per trade' },
               { value: 'per_lot', label: 'Per lot' },
+              { value: 'off', label: 'Off (uncapped)' },
             ]}
             onSelect={(v) => void setSetting('profitTargetMode', v)}
           />
@@ -786,7 +787,7 @@ export default function AutoTradePage() {
             auto-trader caps deployed premium here. Always <b>1 lot per trade</b>; <b>Max lots</b> is how many can be
             open at once. E.g. ₹30k budget + 1 lot = one affordable lot at a time; ₹60k + 2 = up to two. The{' '}
             <b>₹{s.profitTargetRupees.toLocaleString('en-IN')} profit target</b> is{' '}
-            {s.profitTargetMode === 'per_trade' ? 'fixed for the entire trade' : 'multiplied by the number of lots'} and
+            {s.profitTargetMode === 'off' ? 'OFF — winners uncapped (experiment)' : s.profitTargetMode === 'per_trade' ? 'fixed for the entire trade' : 'multiplied by the number of lots'} and
             is locked into each trade before its order is placed. Existing open/pending trades do not move when this
             setting changes. Entry window{' '}
             <b>

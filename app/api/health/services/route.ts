@@ -64,10 +64,18 @@ export function GET(req: Request): Response {
       tokenExpiresAt: p.token.expiresAt,
       lastCycle: lc,
     };
-  } else if (lc && lc.symbolsProcessed > 0 && lc.errors.length === 0) {
+  } else if (
+    lc &&
+    lc.errors.length === 0 &&
+    (lc.symbolsProcessed > 0 || lc.snapshotSymbols > 0 || lc.eqBars > 0) &&
+    now - Date.parse(lc.startedAt) < 12 * 60_000
+  ) {
+    // Audit 2026-12-22: symbolsProcessed counts only priority names, so
+    // outside the priority window a healthy recorder read 0/168 + permanent
+    // amber. Snapshot symbols / bars + cycle recency are the real signal.
     fyers = {
       status: 'ok',
-      detail: `Last cycle: ${lc.symbolsProcessed}/${lc.universeSize} symbols, ${lc.futBars + lc.eqBars} bars`,
+      detail: `Last cycle: ${lc.symbolsProcessed} priority + ${lc.snapshotSymbols} snapshot symbols, ${lc.futBars + lc.eqBars} bars`,
       tokenExpiresAt: p.token.expiresAt,
       lastCycle: lc,
     };
@@ -82,6 +90,13 @@ export function GET(req: Request): Response {
     fyers = {
       status: 'warn',
       detail: `Last cycle had ${lc.errors.length} error(s), ${lc.symbolsProcessed} ok`,
+      tokenExpiresAt: p.token.expiresAt,
+      lastCycle: lc,
+    };
+  } else if (lc && now - Date.parse(lc.startedAt) >= 12 * 60_000) {
+    fyers = {
+      status: 'warn',
+      detail: `Last cycle ${Math.round((now - Date.parse(lc.startedAt)) / 60_000)}m ago — poller may be stalled`,
       tokenExpiresAt: p.token.expiresAt,
       lastCycle: lc,
     };

@@ -20,7 +20,7 @@
  * spot only): first retest + 2R target — promising, NOT proven.
  */
 import { FYERS_BUCKET_SEC } from '@/lib/fyers/bucket';
-import { TARGET_RR } from '@/lib/trade-suggest/config';
+import { MIN_RISK_PCT, TARGET_RR } from '@/lib/trade-suggest/config';
 import { OB_DEFAULT_CONFIG, replayOrderBlocks, type OrderBlock } from './engine';
 import { loadObBars, OB_SOURCE } from './read';
 
@@ -146,11 +146,15 @@ export function retestItem(
   };
 }
 
-/** Pure: the spot plan for a TRIGGERED retest entered at `entrySpot` — zone-edge stop, TARGET_RR target. */
+/** Pure: the spot plan for a TRIGGERED retest entered at `entrySpot` — zone-edge
+ *  stop floored to MIN_RISK_PCT (audit 2026-12-22: a thin zone put the stop
+ *  inside 5-min noise; same floor breakout plans use), TARGET_RR target. */
 export function retestSpotPlan(item: Pick<RetestWatchItem, 'side' | 'stopSpot'>, entrySpot: number) {
-  const risk = Math.abs(entrySpot - item.stopSpot);
+  const minRisk = (entrySpot * MIN_RISK_PCT) / 100;
+  const risk = Math.max(Math.abs(entrySpot - item.stopSpot), minRisk);
+  const slSpot = round2(entrySpot + (item.side === 'CE' ? -1 : 1) * risk);
   const target = entrySpot + (item.side === 'CE' ? 1 : -1) * TARGET_RR * risk;
-  return { entrySpot, slSpot: item.stopSpot, targetSpot: round2(target), slBasis: 'order-block' as const };
+  return { entrySpot, slSpot, targetSpot: round2(target), slBasis: 'order-block' as const };
 }
 
 /** Best-effort DB-backed watch-list for the scanner's retest-eligible names. */

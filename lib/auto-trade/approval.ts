@@ -20,7 +20,7 @@ import { getExecutionAdapter } from './brokers';
 import { MAX_RISK_PER_LOT_FALLBACK, minuteOfDayIST } from './config';
 import { placeEntryOrder, type ExecOutcome } from './execution';
 import { fetchLiveSpot, fetchOptionQuote } from './quotes';
-import { checkEntryGates } from './risk/gates';
+import { checkEntryGates, openStopRiskRupees } from './risk/gates';
 import { getRiskLatch } from './risk/latch';
 import { isVerifiedTradingDay } from '@/lib/backtest/trading-calendar';
 import {
@@ -28,6 +28,7 @@ import {
   countEntriesToday,
   dailyRealizedPnl,
   getExposure,
+  getOpenTrades,
   getPendingApprovals,
   getTrade,
   insertDecision,
@@ -133,6 +134,7 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
       exposure.deployedRupees - Math.round((trade.approvedEntryAskPremium ?? trade.entryPremium) * trade.lotSize * trade.lots)
     ),
     dailyRealizedPnl: pnl,
+    openStopRiskRupees: openStopRiskRupees(await getOpenTrades()),
     symbolTradedToday: false, // this trade IS the symbol's slot
     lots: trade.lots,
     // Capital + broker-funds priced off the ASK (the executable market-BUY
@@ -221,7 +223,15 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
   }
   const updated = await getTrade(tradeId);
   if (!updated) return { ok: false, message: `trade ${tradeId} vanished` };
-  const outcome = await placeEntryOrder(updated, settings, 'approval');
+  // Place on the broker stored on the proposal, not today's settings
+  // (audit 2026-12-22: exits query the stored venue).
+  const outcome = await placeEntryOrder(
+    updated,
+    updated.broker === 'dhan' || updated.broker === 'fyers'
+      ? { ...settings, broker: updated.broker }
+      : settings,
+    'approval'
+  );
   await insertDecision({
     date,
     pass: 'approval',

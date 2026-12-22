@@ -240,3 +240,53 @@ export async function runToolLoop(req: ToolLoopRequest): Promise<ToolLoopResult>
     throw err;
   }
 }
+
+/** HTTP status carried by provider SDK errors, when present. */
+export function aiErrorStatus(err: unknown): number | null {
+  const s = (err as { status?: unknown })?.status;
+  if (typeof s === 'number' && Number.isFinite(s)) return s;
+  const m = /\b(401|403)\b/.exec((err as Error)?.message ?? '');
+  return m ? Number(m[1]) : null;
+}
+
+/** True when the provider rejected our credential (dead/revoked key) — the
+ *  2026-12-21 MiMo 401 that silently zeroed a whole day of picks. */
+export function isAiAuthError(err: unknown): boolean {
+  const s = aiErrorStatus(err);
+  return s === 401 || s === 403;
+}
+
+export type AiProbeResult =
+  | { ok: true }
+  | { ok: false; authRejected: boolean; status: number | null; message: string };
+
+/** Minimal credential probe (1-token completion, 10s cap). Presence checks
+ *  (hasMimo/hasAzureConfig) cannot see a revoked key; this can. */
+export async function probeAiProvider(provider: AiProvider, mimoModel?: string): Promise<AiProbeResult> {
+  const signal = AbortSignal.timeout(10_000);
+  try {
+    if (provider === 'mimo') {
+      await getMimoClient().chat.completions.create(
+        disableMimoThinking({
+          model: getMimoModel(mimoModel),
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 1,
+        }),
+        { timeout: 10_000, signal },
+      );
+    } else {
+      await getAzureClient().responses.create(
+        { model: getChatDeployment(), input: 'ping', max_output_tokens: 1 },
+        { signal },
+      );
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      authRejected: isAiAuthError(err),
+      status: aiErrorStatus(err),
+      message: (err as Error)?.message ?? String(err),
+    };
+  }
+}

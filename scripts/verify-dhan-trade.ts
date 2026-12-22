@@ -151,13 +151,13 @@ async function main(): Promise<void> {
   check('positions: numeric-string netQty parses', lib.parsePosition({ netQty: '-75' }).netQty === -75);
 
   // ── 5. Static IP ──────────────────────────────────────────────────────────
-  const ips = { primaryIP: '13.127.17.18', secondaryIP: null, modifyDatePrimary: null, modifyDateSecondary: null };
-  check('static ip: egress equal to primary is whitelisted', lib.isWhitelisted(ips, '13.127.17.18') === true);
+  const ips = { primaryIP: '203.0.113.10', secondaryIP: null, modifyDatePrimary: null, modifyDateSecondary: null };
+  check('static ip: egress equal to primary is whitelisted', lib.isWhitelisted(ips, '203.0.113.10') === true);
   check('static ip: a different address is not', lib.isWhitelisted(ips, '1.2.3.4') === false);
   check('static ip: unknown egress is unknown, not false', lib.isWhitelisted(ips, null) === null);
-  run([{ json: { primaryIP: '13.127.17.18', modifyDatePrimary: '2026-12-16' } }]);
+  run([{ json: { primaryIP: '203.0.113.10', modifyDatePrimary: '2026-12-16' } }]);
   const got = await lib.getStaticIps();
-  check('static ip: getIP parsed', calls[0]?.url.endsWith('/ip/getIP') && got.primaryIP === '13.127.17.18' && got.secondaryIP === null);
+  check('static ip: getIP parsed', calls[0]?.url.endsWith('/ip/getIP') && got.primaryIP === '203.0.113.10' && got.secondaryIP === null);
 
   // ── 6. Token renewal uses the documented GET + dhanClientId header ────────
   const g = globalThis as unknown as { __dhanToken?: string | null; __dhanExpiry?: number };

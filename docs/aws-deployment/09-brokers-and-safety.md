@@ -14,7 +14,7 @@ real money.
   a circuit limit.
 - We created a **new type-200 app** just for the box, separate from the laptop's old
   type-100 app — so their tokens never collide and dev can't touch the live session.
-- The box's outbound traffic exits via the **Elastic IP** (`13.127.17.18`), which is
+- The box's outbound traffic exits via the **Elastic IP** (`<prod-host>`), which is
   whitelisted at Fyers. This is the whole reason for the fixed-IP setup
   ([01](01-why-we-moved-to-aws.md)).
 
@@ -46,7 +46,7 @@ app now."
 
 ## What AWS covers, at a glance
 
-- ✅ Compute: EC2 `t3.small`, `ap-south-1`, Elastic IP `13.127.17.18` (Fyers-whitelisted)
+- ✅ Compute: EC2 `t3.small`, `ap-south-1`, Elastic IP `<prod-host>` (Fyers-whitelisted)
 - ✅ HTTPS: DuckDNS + Caddy + Let's Encrypt (auto-renew)
 - ✅ Build + registry: GitHub Actions → ghcr.io (box only pulls)
 - ✅ CI/CD: `prod`-only build; box cron auto-deploy (position-guarded)

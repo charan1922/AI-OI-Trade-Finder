@@ -847,7 +847,12 @@ export async function runTradeSuggest(
       console.warn(
         `${TAG} no OPTSTK contract for ${r.symbol}: ${optionResolution?.status ?? 'unknown'} — ${optionResolution?.detail ?? 'no resolver metadata'}`
       );
-    if (option?.premium && option.premium.perLotCost > capitalBudget) {
+    // Untradeable names must not eat the pick budget (audit 2026-12-22).
+    if (!option?.premium) {
+      gated.noPremium = (gated.noPremium ?? 0) + 1;
+      continue;
+    }
+    if (option.premium.perLotCost > capitalBudget) {
       skippedUnaffordable++;
       console.log(
         `${TAG} ${r.symbol} skipped: one lot costs ₹${Math.round(option.premium.perLotCost).toLocaleString('en-IN')} > ₹${capitalBudget.toLocaleString('en-IN')} budget`
@@ -1205,6 +1210,9 @@ async function buildTfSelection(
     );
   }
   const ageMin = nowMin - race.boardMinuteIST;
+  if (ageMin < -1) {
+    return notTradeable(`TradeFinder board timestamp is in the future (${-ageMin} min ahead) — not trading on it.`);
+  }
   if (ageMin > TF_BOARD_MAX_AGE_MIN) {
     // The normal failure, not the rare one: TF signs this account out roughly
     // daily and mid-session (263 consecutive failures over 3h20m on 2026-08-10).
@@ -1272,10 +1280,10 @@ async function buildTfSelection(
     });
   }
 
-  const result = selectTfCandidates(race.runners, context);
+  const result = selectTfCandidates(race.runners, context, undefined, nowMin);
   // Retest eligibility: the same checks minus the four breakout-only ones (selector.ts).
   const breakoutSet = new Set(result.candidates.map((c) => c.symbol));
-  const retestCandidates = selectTfCandidates(race.runners, context, RETEST_TF_SELECTOR_CONFIG).candidates.filter(
+  const retestCandidates = selectTfCandidates(race.runners, context, RETEST_TF_SELECTOR_CONFIG, nowMin).candidates.filter(
     (c) => !breakoutSet.has(c.symbol)
   );
   // Door 2 eligibility — the SAME call the /live card makes (lib/order-blocks/ob-door.ts obDoorEligible).
@@ -1290,6 +1298,7 @@ async function buildTfSelection(
       ltpBySymbol: new Map(race.runners.map((r) => [r.symbol, byRow.get(r.symbol)?.ltp ?? null])),
       picked: breakoutSet,
       door2Eligible: new Set(obDoorCandidates.map((c) => c.symbol)),
+      boardAgeMin: ageMin,
     })
   );
   return {

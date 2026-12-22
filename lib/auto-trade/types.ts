@@ -14,7 +14,7 @@ export type TradeMode = 'off' | 'paper' | 'approval' | 'live';
 export type BrokerId = 'fyers' | 'dhan';
 export type AiProvider = 'azure' | 'mimo';
 export type MimoModel = 'mimo-v2.6-pro' | 'mimo-v2.6-flash';
-export type ProfitTargetMode = 'per_trade' | 'per_lot';
+export type ProfitTargetMode = 'per_trade' | 'per_lot' | 'off';
 export type OrderSide = 'BUY' | 'SELL';
 
 /** Runtime settings — stored in auto_trade_settings, editable from /auto-trade. */

@@ -74,7 +74,7 @@ here disagrees with the box, the box is authoritative. Everything in the repo (t
 | Thing | Value |
 |---|---|
 | Public URL | `https://charan-projectr.duckdns.org` |
-| Elastic IP | `13.127.17.18` (registered at Fyers — never release) |
+| Elastic IP | `<prod-host>` (registered at Fyers — never release) |
 | Instance | EC2 `t3.small`, region `ap-south-1` |
 | Image | `ghcr.io/charan1922/project-r-simulator:latest` |
 | Container | `projectr` |

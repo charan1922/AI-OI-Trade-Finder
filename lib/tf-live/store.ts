@@ -216,8 +216,35 @@ export async function recordTfLiveCapture(input: {
     input.error ?? null
   );
   const idRows = (await prisma.$queryRawUnsafe(`SELECT last_insert_rowid() AS id`)) as { id: number }[];
+  // Hourly opportunistic prune — never blocks the capture path on failure.
+  if (Date.now() - (pruneState.__tfCapturePruneAt ?? 0) > 60 * 60_000) {
+    pruneState.__tfCapturePruneAt = Date.now();
+    void pruneTfLiveCaptures().catch(() => {});
+  }
   return Number(idRows[0]?.id ?? 0);
 }
+
+/** Retention (audit 2026-12-22: captures grew ~29MB/day unpruned).
+ *  Deletes captures older than `retentionDays` and exact same-minute
+ *  duplicates (worker retries), keeping the first of each minute. */
+export async function pruneTfLiveCaptures(retentionDays = 30): Promise<void> {
+  await ensureTables();
+  const cutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
+  await prisma.$executeRawUnsafe(`DELETE FROM tf_live_captures WHERE capturedAt < ?`, cutoff);
+  await prisma.$executeRawUnsafe(
+    `DELETE FROM tf_live_captures WHERE payloadHash IS NOT NULL AND id NOT IN (
+       SELECT MIN(id) FROM tf_live_captures
+       WHERE payloadHash IS NOT NULL
+       GROUP BY endpoint, payloadHash, substr(capturedAt, 1, 16)
+     )`
+  );
+  await prisma.$executeRawUnsafe(
+    `DELETE FROM tf_gate_observations WHERE date < date('now', ?)`
+    , `-${retentionDays * 3} days`
+  ).catch(() => {}); // gate log may not exist yet; keep 3x longer (research)
+}
+
+const pruneState = globalThis as unknown as { __tfCapturePruneAt?: number };
 
 /** Wipe every stored capture and its rows — used to clear out the pile of
  *  error records left over from the lt/at-replay debugging period (2026-08-07/08)

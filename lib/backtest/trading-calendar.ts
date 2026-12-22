@@ -54,12 +54,30 @@ export interface WindowCalendar {
  *
  * Verification chain (mirrors the poller's fail-closed holiday logic):
  *   date listed as holiday          → false
+ *   date beyond calendar coverage   → false (audit 2026-12-22: a populated
+ *     2025–2026 table used to "verify" every 2027 weekday, holidays included)
  *   table populated, date not listed → true (cached per date)
  *   table empty                      → seed from the official CSV, re-check
  *   still unverifiable / DB error    → FALSE — never cached, retried next call
  *
  * Exits are NEVER gated on this — they only reduce risk.
  */
+/** Coverage end of the official calendar: 31 Dec of the latest year present.
+ *  A date after that is UNVERIFIED — the calendar says nothing about it. */
+export function calendarCoverageEnd(holidayDates: Iterable<string>): string | null {
+  let maxYear = 0;
+  for (const d of holidayDates) {
+    const y = Number(d.slice(0, 4));
+    if (Number.isFinite(y) && y > maxYear) maxYear = y;
+  }
+  return maxYear > 0 ? `${maxYear}-12-31` : null;
+}
+
+export function calendarCoversDate(holidayDates: Iterable<string>, date: string): boolean {
+  const end = calendarCoverageEnd(holidayDates);
+  return end != null && date <= end;
+}
+
 export async function isVerifiedTradingDay(date: string): Promise<boolean> {
   const host = globalThis as unknown as { __verifiedTradingDay?: { date: string; verdict: boolean } };
   if (host.__verifiedTradingDay?.date === date) return host.__verifiedTradingDay.verdict;
@@ -70,8 +88,10 @@ export async function isVerifiedTradingDay(date: string): Promise<boolean> {
       if (hit.length > 0) {
         verdict = false;
       } else {
-        const count = await prisma.$queryRawUnsafe<{ n: number | bigint }[]>(`SELECT COUNT(*) AS n FROM market_holidays`);
-        if (Number(count[0]?.n ?? 0) > 0) verdict = true; // populated table that doesn't list the date
+        const rows = await prisma.$queryRawUnsafe<{ date: string }[]>(`SELECT date FROM market_holidays`);
+        // Populated table that doesn't list the date verifies it ONLY inside
+        // the calendar's coverage years; beyond them we know nothing.
+        if (rows.length > 0) verdict = calendarCoversDate(rows.map((r: { date: string }) => r.date), date);
       }
     } catch {
       // table may not exist yet — seeding below creates it
@@ -79,7 +99,7 @@ export async function isVerifiedTradingDay(date: string): Promise<boolean> {
     if (verdict == null) {
       const map = await syncHolidays();
       if (map.size === 0) return false; // unseedable — fail closed, no cache
-      verdict = !map.has(date);
+      verdict = !map.has(date) && calendarCoversDate(map.keys(), date);
     }
     host.__verifiedTradingDay = { date, verdict };
     return verdict;

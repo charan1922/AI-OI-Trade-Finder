@@ -15,6 +15,9 @@ export function targetRupeesForPosition(
   settings: Pick<AutoTradeSettings, 'profitTargetMode' | 'profitTargetRupees'>,
   lots: number
 ): number {
+  // 'off' = uncapped winners experiment (audit 2026-12-22): no cash target;
+  // spot target / trail / square-off still exit. Default stays per_trade.
+  if (settings.profitTargetMode === 'off') return Number.MAX_SAFE_INTEGER;
   return settings.profitTargetMode === 'per_lot' ? settings.profitTargetRupees * lots : settings.profitTargetRupees;
 }
 

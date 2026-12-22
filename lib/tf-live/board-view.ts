@@ -7,7 +7,7 @@
  * never disagree with the auto-trader. Missing evidence is null (grey), never true.
  */
 import type { TfBoardAt } from '@/lib/tf-live/race';
-import { type TfSelectorConfig, type TfSymbolContext, tfMoveFreshness } from '@/lib/tf-live/selector';
+import { effectiveMinPremValueCr, type TfSelectorConfig, type TfSymbolContext, tfMoveFreshness } from '@/lib/tf-live/selector';
 
 export type Gate = boolean | null;
 
@@ -60,11 +60,15 @@ export function gateStrip(
   deltaR: number | null,
   pctChange: number | null,
   ctx: TfSymbolContext | undefined,
-  cfg: TfSelectorConfig
+  cfg: TfSelectorConfig,
+  /** Absolute R-Factor + session minute, when the caller has them: the
+   *  selector's R floor folds into 'climbing', the pool floor time-scales. */
+  extra?: { rFactorNow?: number | null; minuteIST?: number | null }
 ): GateStrip {
   const side = pctChange == null ? null : pctChange > 0 ? 'CE' : 'PE';
   return {
-    climbing: deltaR == null ? null : deltaR > cfg.minDeltaR,
+    climbing:
+      deltaR == null ? null : deltaR > cfg.minDeltaR && (extra?.rFactorNow == null || extra.rFactorNow >= cfg.minRFactor),
     moving: pctChange == null ? null : Math.abs(pctChange) >= cfg.minAbsPctChange,
     orb: !cfg.requireBreakout ? true : ctx?.breakout == null ? null : ctx.breakout,
     // TF not flagging a name is an answer ("no beacon"), not missing data.
@@ -73,7 +77,7 @@ export function gateStrip(
       : ctx == null || side == null
         ? null
         : ctx.tfBeacon === (side === 'CE' ? 'BULL' : 'BEAR'),
-    pool: ctx?.premValueCr == null ? null : ctx.premValueCr >= cfg.minPremValueCr,
+    pool: ctx?.premValueCr == null ? null : ctx.premValueCr >= effectiveMinPremValueCr(cfg, extra?.minuteIST),
     // The selector passes an unrecorded 09:45 bar (selector.ts ⑤) — so does the strip,
     // but only when there is context at all.
     notExtended: ctx == null ? null : ctx.sinceEntryPct == null ? true : ctx.sinceEntryPct < cfg.maxSinceEntryPct,

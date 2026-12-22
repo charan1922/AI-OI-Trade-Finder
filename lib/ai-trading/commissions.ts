@@ -90,3 +90,16 @@ export function estimateEntryCharges(entryPremium: number, quantity: number): Ch
     sellTurnover: buyTurnover,
   });
 }
+
+/** Net round-trip P&L in ₹: gross premium difference minus all charges
+ *  (audit 2026-12-22: auto-trade P&L/halt/target were gross, so the app
+ *  could read profitable while net was negative). */
+export function netOptionPnlRupees(entryPremium: number, exitPremium: number, units: number): number {
+  const gross = (exitPremium - entryPremium) * units;
+  const charges = calculateOptionCharges({
+    numOrders: 2,
+    buyTurnover: entryPremium * units,
+    sellTurnover: exitPremium * units,
+  }).total;
+  return Math.round(gross - charges);
+}

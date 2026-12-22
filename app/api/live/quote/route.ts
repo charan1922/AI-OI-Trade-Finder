@@ -154,6 +154,17 @@ async function computeQuotePayload(symbols: string[], includeAllFno = false): Pr
     today, ...allowed, today,
   );
   const eqMap = new Map(snapshots.filter((row) => row.instrument === 'EQ').map((row) => [row.symbol, row]));
+  // Day open per symbol (audit 2026-12-22: Chg% used the latest 5-min
+  // candle's open, showing the last bar's move instead of the day's).
+  const dayOpenRows = await prisma.$queryRawUnsafe<{ symbol: string; open: number }[]>(
+    `SELECT c.symbol, c.open FROM fyers_candles c
+       JOIN (SELECT symbol, MIN(bucketTs) AS bucketTs FROM fyers_candles
+              WHERE date = ? AND instrument = 'EQ' AND symbol IN (${placeholders}) GROUP BY symbol) first
+         ON first.symbol = c.symbol AND first.bucketTs = c.bucketTs
+      WHERE c.date = ? AND c.instrument = 'EQ'`,
+    today, ...allowed, today,
+  ).catch(() => [] as { symbol: string; open: number }[]);
+  const dayOpenBySymbol = new Map(dayOpenRows.map((r) => [r.symbol, r.open]));
   const futMap = new Map(snapshots.filter((row) => row.instrument === 'FUT').map((row) => [row.symbol, row]));
   // Canonical market-data observation time: capture it immediately after the
   // Dhan snapshot returns, before baseline/SQLite/context work adds latency.
@@ -195,7 +206,7 @@ async function computeQuotePayload(symbols: string[], includeAllFno = false): Pr
     const eqQ = freshestEqQuote(eqMap.get(s), quoteSnaps.get(s));
     const futQ = futMap.get(s);
     const ltp = eqQ?.close ?? null;
-    const open = eqQ?.open ?? 0;
+    const open = quoteSnaps.get(s)?.open ?? dayOpenBySymbol.get(s) ?? 0; // DAY open, never the latest bar's
     const changePctOpen = ltp != null && open > 0 ? ((ltp - open) / open) * 100 : null;
 
     const base = baselines.get(s);

@@ -22,7 +22,7 @@ import type { AiProvider, AutoTradeSettings, BrokerId, ProfitTargetMode, TradeMo
 const MODES: TradeMode[] = ['off', 'paper', 'approval', 'live'];
 const BROKERS: BrokerId[] = ['fyers', 'dhan'];
 const PROVIDERS: AiProvider[] = ['azure', 'mimo'];
-const PROFIT_TARGET_MODES: ProfitTargetMode[] = ['per_trade', 'per_lot'];
+const PROFIT_TARGET_MODES: ProfitTargetMode[] = ['per_trade', 'per_lot', 'off'];
 
 interface SettingDef {
   key: keyof AutoTradeSettings;

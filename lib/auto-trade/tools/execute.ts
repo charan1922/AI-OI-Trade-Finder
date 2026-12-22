@@ -35,7 +35,7 @@ import { fetchLiveSpot, fetchOptionQuote, fetchOptionQuotes, latestSpot, type Op
 import { backstopStopPct } from '../risk/option-model';
 import { measureEntryStretch } from '@/lib/tf-live/context';
 import { loadMarketSideways } from '@/lib/tf-live/market-sideways-data';
-import { checkEntryGates, checkStopMove, type EntryGateInput } from '../risk/gates';
+import { checkEntryGates, checkStopMove, openStopRiskRupees, type EntryGateInput } from '../risk/gates';
 import { getRiskLatch } from '../risk/latch';
 import { getAutoTradeSettings } from '../settings';
 import { isVerifiedTradingDay } from '@/lib/backtest/trading-calendar';
@@ -319,6 +319,7 @@ async function buildGateInput(
       openLots: state.openLots,
       deployedRupees: state.deployedRupees,
       dailyRealizedPnl: state.dailyRealizedPnlRupees,
+      openStopRiskRupees: openStopRiskRupees(await getOpenTrades()),
       symbolTradedToday: tradedToday,
       lots: 1,
       perLotCost: entryCostBasis != null && lotSize > 0 ? Math.round(entryCostBasis * lotSize * 100) / 100 : null,
@@ -660,7 +661,9 @@ export async function executeAutoTradeTool(
         status,
         entrySpot: pick.plan.entrySpot,
         slSpot: pick.plan.slSpot,
-        targetSpot: pick.plan.targetSpot,
+        // Winners uncapped (audit 2026-12-22): with profit target off, the 2R
+        // spot target must not cap either — trailing stop governs exits.
+        targetSpot: rt.settings.profitTargetMode === 'off' ? null : pick.plan.targetSpot,
         entryPremium,
         slPremium: configuredBackstops.slPremium,
         targetPremium: configuredBackstops.targetPremium,

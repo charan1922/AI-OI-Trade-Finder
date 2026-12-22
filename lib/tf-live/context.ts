@@ -62,7 +62,9 @@ export function sinceEntryFromBars(
   side: 'CE' | 'PE'
 ): number | null {
   if (price == null || !(price > 0)) return null;
-  const at945 = bars.find((b) => b.open > 0 && bucketMinuteIST(b.bucketTs) >= 9 * 60 + 45);
+  // Anchor must BE the 09:45 bucket (audit 2026-12-22: first bar >=09:45
+  // could be 10:30 after a recorder gap, understating extension).
+  const at945 = bars.find((b) => b.open > 0 && bucketMinuteIST(b.bucketTs) === 9 * 60 + 45);
   if (!at945) return null;
   const raw = ((price - at945.open) / at945.open) * 100;
   return side === 'CE' ? raw : -raw;

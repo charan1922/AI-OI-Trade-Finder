@@ -7,7 +7,7 @@
 ## What it is
 
 > **2026-12-09: moved to a new AWS account.** Instance `projectr-app` (t3.small, Mumbai) at
-> Elastic IP **13.127.17.18**, which now ALSO runs the TradeFinder browser worker (systemd
+> Elastic IP **<prod-host>**, which now ALSO runs the TradeFinder browser worker (systemd
 > `tf-worker`, capped at 800 MB). The old t3.small + t3.micro and everything else in the old
 > account were deleted. CLI profile `oi-app`, SSH key `~/.ssh/projectr.pem`.
 
@@ -19,7 +19,7 @@ is automated.
 |---|---|---|
 | Type | `t3.small` | 2 vCPU, 2 GB RAM |
 | Region | `ap-south-1` | Mumbai (low latency to NSE/broker) |
-| Public IP | Elastic IP `13.127.17.18` | Permanent; whitelisted at Fyers |
+| Public IP | Elastic IP `<prod-host>` | Permanent; whitelisted at Fyers |
 | OS / user | Ubuntu / `ubuntu` | |
 | Runtime | Docker; container name `projectr` | |
 | Working dir | `/opt/projectr/` | scripts, env-file, data volume mount |

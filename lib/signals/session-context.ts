@@ -48,7 +48,8 @@ export function deriveSessionContext(bars: SessionBar[]): SessionContext {
   let or15L: number | null = null;
   let dH: number | null = null;
   let dL: number | null = null;
-  let lastMinute = -1;
+  const orBuckets = new Set<number>();
+  const or15Buckets = new Set<number>();
   for (const b of bars) {
     if (!(b.high > 0) || !(b.low > 0)) continue;
     dH = dH === null ? b.high : Math.max(dH, b.high);
@@ -57,17 +58,23 @@ export function deriveSessionContext(bars: SessionBar[]): SessionContext {
     if (m >= OPEN_MIN && m < ENTRY_MIN) {
       orH = orH === null ? b.high : Math.max(orH, b.high);
       orL = orL === null ? b.low : Math.min(orL, b.low);
+      orBuckets.add(m);
     }
     if (m >= OPEN_MIN && m < OR15_END_MIN) {
       or15H = or15H === null ? b.high : Math.max(or15H, b.high);
       or15L = or15L === null ? b.low : Math.min(or15L, b.low);
+      or15Buckets.add(m);
     }
-    if (m > lastMinute) lastMinute = m;
   }
-  // The last opening-range bar starts at 9:40 (minute 580); seeing it ⇒ range final.
-  const openRangeComplete = lastMinute >= ENTRY_MIN - 5 && orH !== null;
-  // The last 15-min bar starts at 9:25 (minute 565).
-  const openRange15Complete = lastMinute >= OR15_END_MIN - 5 && or15H !== null;
+  // Complete means EVERY 5-min bucket of the range is present (audit
+  // 2026-12-22: any bar >=09:40 used to mark a partial range final, so a
+  // recorder gap produced a too-narrow range and false breakouts).
+  const allBuckets = (from: number, to: number, seen: Set<number>) => {
+    for (let m = from; m < to; m += 5) if (!seen.has(m)) return false;
+    return true;
+  };
+  const openRangeComplete = orH !== null && allBuckets(OPEN_MIN, ENTRY_MIN, orBuckets);
+  const openRange15Complete = or15H !== null && allBuckets(OPEN_MIN, OR15_END_MIN, or15Buckets);
   return {
     openRangeHigh: orH,
     openRangeLow: orL,

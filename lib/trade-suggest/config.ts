@@ -296,6 +296,8 @@ export const MARKET_SIDEWAYS_GATE = false;
  * UNCHANGED: liquidity (spread, size at the ask, slippage), stops on OPEN trades (spot plan,
  * premium backstop, 2R trail), the 15:12 square-off, and every daily limit / capital cap.
  * Set true to restore the gate exactly as before. Pinned by scripts/premium-stop-checks.ts.
+ * Audit 2026-12-22: approval/live (real money) enforce regardless of this
+ * switch — the OFF decision was paper-only; see risk/gates.ts.
  */
 export const ENTRY_STOP_RISK_GATE = false;
 
