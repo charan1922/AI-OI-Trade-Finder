@@ -23,7 +23,7 @@ change silently dropped us off the whitelist and killed order placement, with no
 pin it. On EC2 we attach an **Elastic IP** — an account-owned address that stays fixed
 across restarts and even stops. We registered it with Fyers once; it's stable now.
 
-> Our Elastic IP is `<prod-host>`. It's whitelisted at the broker — **never release it**,
+> Our Elastic IP is `$PROD_HOST`. It's whitelisted at the broker — **never release it**,
 > or live trading breaks until a new one is re-registered (locked until ~2026-07-24).
 
 ## The other half: a type-200 broker app

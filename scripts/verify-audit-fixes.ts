@@ -1,6 +1,6 @@
 /**
  * CI bench for the 2026-12-22 deep-audit fixes (pure logic only):
- * R floor, time-scaled pool gate, TF dedupe, deltaR span bound, ORB
+ * R floor, pool gate (flat ₹20Cr — time-scaling reverted on review), TF dedupe, deltaR span bound, ORB
  * completeness, open-risk halt math. (Anchor/calendar/auth helpers live in
  * DB-importing modules; covered by typecheck + CI benches that generate Prisma.)
  */
@@ -9,7 +9,9 @@ import { dedupeScored, raceAtMinute, type TfBoardAt } from '@/lib/tf-live/race';
 import { deriveSessionContext } from '@/lib/signals/session-context';
 import { openStopRiskRupees } from '@/lib/auto-trade/risk/gates';
 import { sinceEntryFromBars } from '@/lib/tf-live/context';
-import { calendarCoversDate } from '@/lib/backtest/trading-calendar';
+import { calendarCoversDate, TENTATIVE_HOLIDAYS_2027 } from '@/lib/backtest/trading-calendar';
+import { formatTargetPremium, isUncappedTargetPremium } from '@/lib/auto-trade/backstops';
+import { isPruneWindowIST } from '@/lib/tf-live/store';
 import { isAiAuthError } from '@/lib/auto-trade/decision/providers';
 
 let failures = 0;
@@ -38,13 +40,14 @@ const runner = (over = {}) => ({
 check('R floor: sub-1.0 rejected', selectTfCandidates([runner({ rFactorNow: 0.9 })], new Map([['X', ctx()]])).rejected.lowRFactor === 1);
 check('R floor: 1.0 passes floor', selectTfCandidates([runner({ rFactorNow: 1.0 })], new Map([['X', ctx()]])).candidates.length === 1);
 
-// Time-scaled pool
-check('pool scale: 09:50 floor < 11:00 floor', effectiveMinPremValueCr(DEFAULT_TF_SELECTOR_CONFIG, 590) < effectiveMinPremValueCr(DEFAULT_TF_SELECTOR_CONFIG, 660));
-check('pool scale: no minute = full', effectiveMinPremValueCr(DEFAULT_TF_SELECTOR_CONFIG) === 20);
+// Pool gate: flat ₹20Cr at every minute (time-scaling loosened 09:45 to
+// ₹8Cr without approval — reverted 2026-12-22; UI and selector agree).
+check('pool: floor is ₹20Cr at 09:45, 09:50 and 11:00', [585, 590, 660].every((m) => effectiveMinPremValueCr(DEFAULT_TF_SELECTOR_CONFIG, m) === 20));
+check('pool: no minute = full', effectiveMinPremValueCr(DEFAULT_TF_SELECTOR_CONFIG) === 20);
 check(
-  'pool scale: ₹10Cr passes at 09:50, fails at 11:00',
-  selectTfCandidates([runner()], new Map([['X', ctx({ premValueCr: 10 })]]), DEFAULT_TF_SELECTOR_CONFIG, 590).candidates.length === 1 &&
-    selectTfCandidates([runner()], new Map([['X', ctx({ premValueCr: 10 })]]), DEFAULT_TF_SELECTOR_CONFIG, 660).candidates.length === 0
+  'pool: ₹10Cr fails at 09:50 and 11:00; ₹20Cr passes',
+  selectTfCandidates([runner()], new Map([['X', ctx({ premValueCr: 10 })]]), DEFAULT_TF_SELECTOR_CONFIG, 590).candidates.length === 0 &&
+    selectTfCandidates([runner()], new Map([['X', ctx({ premValueCr: 20 })]]), DEFAULT_TF_SELECTOR_CONFIG, 590).candidates.length === 1
 );
 
 // Dedupe
@@ -99,6 +102,15 @@ check(
 );
 check('open risk floors at 0', openStopRiskRupees([{ entryFillPremium: 10, slPremium: 14, lotSize: 500, lots: 1 }]) === 0);
 
+
+// Prune window: never market hours
+check('prune: 10:00 IST weekday blocked', !isPruneWindowIST(new Date('2026-12-22T04:30:00Z')));
+check('prune: 17:00 IST weekday allowed', isPruneWindowIST(new Date('2026-12-22T11:30:00Z')));
+check('prune: Saturday allowed', isPruneWindowIST(new Date('2026-12-26T04:30:00Z')));
+// Uncapped target display
+check('target off displays uncapped, never ₹18tn', formatTargetPremium(Number.MAX_SAFE_INTEGER) === 'off (uncapped)' && isUncappedTargetPremium(9e15) && formatTargetPremium(45.5) === '₹45.5');
+// Tentative 2027 calendar present (official circular pending at audit date)
+check('tentative 2027 holidays listed', TENTATIVE_HOLIDAYS_2027.length >= 10 && TENTATIVE_HOLIDAYS_2027[0].date === '2027-01-26');
 
 if (failures > 0) {
   console.error(`${failures} audit-fix check(s) FAILED`);

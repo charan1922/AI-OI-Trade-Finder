@@ -194,6 +194,7 @@ const heldPosition: DecisionOpenPosition = {
   entryFillPremium: 42,
   slPremium: 33.6,
   targetPremium: 45.67,
+  targetPremiumRead: '₹45.67',
   livePremium: 38,
   liveBid: 37.8,
   liveAsk: 38.2,
@@ -414,7 +415,7 @@ check('a pick that cannot prove its kind stores NULL (unknown), never a guess', 
     ['item for another symbol', pickOf({ entryKind: 'order-block', obDoor: { ...obDoorItem, symbol: 'OTHER' } }), 'CE'],
     ['item side ≠ the contract', pickOf({ entryKind: 'order-block', obDoor: obDoorItem }), 'PE'],
     ['item not triggered', pickOf({ entryKind: 'order-block', obDoor: { ...obDoorItem, status: 'missed' } }), 'CE'],
-    ['plan stop is not the zone edge', pickOf({ entryKind: 'order-block', obDoor: obDoorItem, plan: { ...zonePlan, slSpot: 960 } }), 'CE'],
+    ['plan stop inside the zone (not at/beyond far edge)', pickOf({ entryKind: 'order-block', obDoor: obDoorItem, plan: { ...zonePlan, slSpot: 967 } }), 'CE'],
   ];
   for (const [why, pick, side] of unproven) {
     const p = entryProvenanceForPick(pick, side);

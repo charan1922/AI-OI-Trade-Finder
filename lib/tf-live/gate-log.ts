@@ -159,7 +159,7 @@ export async function recordGateObservations(rows: readonly GateLogRow[], nowMs:
            (date, bucketTs, scanMin, symbol, side, rank, tfR, deltaR, pctChange,
             orb, beacon, pool, inNseList, climbing, moving, notExtended, notChasing, fresh,
             poolCr, sinceEntryPct, dayMovePct, firstCandleAdr, fromPrevCloseAdr, ltp, picked, door2Eligible, boardAgeMin, deltaRSpanMin, door, entryKind, recordedAt)
-         VALUES (?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?)
+         VALUES (?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(date, bucketTs, symbol) DO UPDATE SET
            scanMin=excluded.scanMin, side=excluded.side, rank=excluded.rank, tfR=excluded.tfR, deltaR=excluded.deltaR,
            pctChange=excluded.pctChange, orb=excluded.orb, beacon=excluded.beacon, pool=excluded.pool,

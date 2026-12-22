@@ -186,11 +186,18 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     reasons.push(`open-lot cap: ${x.openLots} open + ${x.lots} new > max ${s.maxOpenLots}`);
   }
   if (x.symbolTradedToday) reasons.push('symbol already traded today (no re-entry rule)');
+  // Daily halt semantics (operator review 2026-12-22): the halt is a
+  // worst-case BUDGET, not a one-trade serializer. It blocks a NEW entry
+  // only when realized − open stop-risk − THIS candidate's stop-risk would
+  // breach it (candidate risk is added below once modelled; see
+  // haltBudgetCheck). With halt = per-lot ceiling = ₹2,500 and maxOpenLots
+  // 2, the previous realized−open ≤ −halt form blocked every second trade
+  // whenever the first was near the ceiling. Concurrent trades whose
+  // combined worst case fits the budget remain allowed; a first trade that
+  // alone consumes the budget still blocks a second — that IS the budget.
   const openRisk = Math.max(0, x.openStopRiskRupees ?? 0);
-  if (x.dailyRealizedPnl - openRisk <= -s.dailyLossHaltRupees) {
-    reasons.push(
-      `daily loss halt: realized ₹${x.dailyRealizedPnl} minus open stop-risk ₹${Math.round(openRisk)} ≤ -₹${s.dailyLossHaltRupees}`
-    );
+  if (x.dailyRealizedPnl <= -s.dailyLossHaltRupees) {
+    reasons.push(`daily loss halt: realized ₹${x.dailyRealizedPnl} ≤ -₹${s.dailyLossHaltRupees}`);
   }
   // Real orders (approval/live) must verify the balance; a funds-API failure
   // fails CLOSED. Paper never trips this — the executor computes its funds as
@@ -271,6 +278,12 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
         dropPct: modelled.dropPct,
         iv: modelled.iv,
       };
+      const candidateRisk = modelled.riskPerLot * x.lots;
+      if (x.dailyRealizedPnl - openRisk - candidateRisk < -s.dailyLossHaltRupees) {
+        reasons.push(
+          `daily loss halt budget: realized ₹${x.dailyRealizedPnl} − open stop-risk ₹${Math.round(openRisk)} − this trade's stop-risk ₹${Math.round(candidateRisk)} would breach -₹${s.dailyLossHaltRupees}`
+        );
+      }
       if (enforceStopRisk && modelled.riskPerLot > maxRiskPerLot) {
         reasons.push(
           `lot risks ₹${modelled.riskPerLot.toLocaleString('en-IN')} if the stock reaches its ₹${x.slSpot} chart stop ` +

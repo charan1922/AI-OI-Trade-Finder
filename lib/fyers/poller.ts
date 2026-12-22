@@ -313,8 +313,12 @@ async function isMarketHoliday(date: string): Promise<boolean> {
           if (calendarCoversDate(dateRows.map((r: { date: string }) => r.date), date)) {
             verified = true;
           } else {
-            console.error(`${TAG} holiday calendar does not cover ${date} — failing CLOSED (update HolidaycalenderData.csv)`);
-            return true; // do not cache — retry once the calendar is updated
+            // Beyond coverage: RECORDING continues (stale holiday ticks are
+            // harmless; a silent recording stop loses irreplaceable data).
+            // Entries still fail closed via isVerifiedTradingDay. Alert loud.
+            const { alertCalendarCoverage } = await import('@/lib/backtest/trading-calendar');
+            alertCalendarCoverage('beyond', `calendar does not cover ${date} — recording continues, new entries fail closed; update HolidaycalenderData.csv.`);
+            return false; // not a known holiday; do not cache
           }
         }
       }
@@ -330,8 +334,9 @@ async function isMarketHoliday(date: string): Promise<boolean> {
       }
       const { calendarCoversDate } = await import('@/lib/backtest/trading-calendar');
       if (!calendarCoversDate(map.keys(), date)) {
-        console.error(`${TAG} holiday calendar does not cover ${date} — failing CLOSED (update HolidaycalenderData.csv)`);
-        return true;
+        const { alertCalendarCoverage } = await import('@/lib/backtest/trading-calendar');
+        alertCalendarCoverage('beyond', `calendar does not cover ${date} — recording continues, new entries fail closed; update HolidaycalenderData.csv.`);
+        return false;
       }
       holiday = map.has(date);
     }

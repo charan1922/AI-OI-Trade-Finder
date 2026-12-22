@@ -12,7 +12,7 @@ no raw IP, no browser warnings. Two parts: a domain, and TLS termination.
 ## The domain: DuckDNS
 
 We didn't buy a domain. **DuckDNS** (free dynamic-DNS) gives us the subdomain
-`charan-projectr.duckdns.org` pointed at the Elastic IP `<prod-host>`. That's the whole
+`charan-projectr.duckdns.org` pointed at the Elastic IP `$PROD_HOST`. That's the whole
 DNS story — a free name mapped to our fixed IP.
 
 ## TLS: Caddy + Let's Encrypt

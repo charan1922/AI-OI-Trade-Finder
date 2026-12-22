@@ -47,7 +47,7 @@ export interface LiveTradePnl {
    *  it is not an exit price and must never be labelled executable. */
   markToBestBidPnlRupees: number | null;
   ltpPnlRupees: number | null;
-  targetPnlRupees: number;
+  targetPnlRupees: number | null;
   updatedAt: string | null;
   fresh: boolean;
 }
@@ -641,7 +641,7 @@ export function getFyersPnlStreamStatus(now = Date.now()): FyersPnlStreamStatus 
           : null,
       markToBestBidPnlRupees: entry != null && bid != null ? Math.round((bid - entry) * qty) : null,
       ltpPnlRupees: entry != null && ltp != null ? Math.round((ltp - entry) * qty) : null,
-      targetPnlRupees: Math.round((trade.targetPremium - (entry ?? trade.entryPremium)) * qty),
+      targetPnlRupees: trade.targetPremium > 1_000_000 ? null : Math.round((trade.targetPremium - (entry ?? trade.entryPremium)) * qty),
       updatedAt: tick == null ? null : new Date(tick.receivedAt).toISOString(),
       fresh,
     });

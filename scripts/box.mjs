@@ -12,7 +12,7 @@
 // `aws ec2`, and this script needs the AWS CLI configured with an identity that
 // can start/stop the instance (run `aws configure` once; ap-south-1).
 //
-// The instance is resolved by its Elastic IP (<prod-host>), which stays
+// The instance is resolved by its Elastic IP ($PROD_HOST), which stays
 // associated even while the box is stopped — so `box:start` finds it fine. Set
 // PROD_BOX_INSTANCE_ID to skip the lookup, or PROD_BOX_IP / AWS_REGION to point
 // elsewhere.

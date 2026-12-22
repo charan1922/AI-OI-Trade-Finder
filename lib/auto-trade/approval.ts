@@ -94,7 +94,12 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
     fresh != null && trade.entryPremium > 0 ? ((fresh.ltp - trade.entryPremium) / trade.entryPremium) * 100 : null;
 
   // Cap counts EXCLUDING this proposal (it already reserved its own slot).
-  const adapter = getExecutionAdapter(settings, 'approval');
+  // Funds must be checked on the SAME broker placement will use: the one
+  // stored on the proposal (operator review 2026-12-22 — settings broker
+  // could differ, checking funds on venue A and placing on venue B).
+  const placementSettings =
+    trade.broker === 'dhan' || trade.broker === 'fyers' ? { ...settings, broker: trade.broker } : settings;
+  const adapter = getExecutionAdapter(placementSettings, 'approval');
   const [entriesToday, exposure, pnl, brokerFunds, entryCutoffMin, latch, sessionVerified, blockStaleAutoEntry] =
     await Promise.all([
       countEntriesToday(date),
@@ -225,13 +230,7 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
   if (!updated) return { ok: false, message: `trade ${tradeId} vanished` };
   // Place on the broker stored on the proposal, not today's settings
   // (audit 2026-12-22: exits query the stored venue).
-  const outcome = await placeEntryOrder(
-    updated,
-    updated.broker === 'dhan' || updated.broker === 'fyers'
-      ? { ...settings, broker: updated.broker }
-      : settings,
-    'approval'
-  );
+  const outcome = await placeEntryOrder(updated, placementSettings, 'approval');
   await insertDecision({
     date,
     pass: 'approval',

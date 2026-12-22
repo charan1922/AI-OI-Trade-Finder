@@ -306,14 +306,15 @@ export const OB_DOOR_TF_SELECTOR_CONFIG: TfSelectorConfig = {
  * not check" as "it passed", which is the same fail-closed rule the risk gates
  * keep.
  */
-/** Effective premium-pool floor at a minute of the session: the pool is
- *  CUMULATIVE, so a flat ₹20Cr is far stricter at 09:50 than 11:00 and
- *  rejects exactly the early entries (audit 2026-12-22). Scales linearly
- *  09:15→11:00 with a 40% floor; no minute = full threshold (replay-safe). */
-export function effectiveMinPremValueCr(cfg: TfSelectorConfig, minuteIST?: number | null): number {
-  if (minuteIST == null || !Number.isFinite(minuteIST)) return cfg.minPremValueCr;
-  const frac = Math.min(1, Math.max(0.4, (minuteIST - (9 * 60 + 15)) / (11 * 60 - (9 * 60 + 15))));
-  return Math.round(cfg.minPremValueCr * frac * 10) / 10;
+/** Effective premium-pool floor. Time-scaling was proposed in the audit
+ *  (cumulative pool is stricter early) but REVERTED on operator review
+ *  2026-12-22: scaling loosened the 09:45 floor to ₹8Cr — a trading-rule
+ *  change Charan never approved — while /live still displayed ₹20Cr.
+ *  Single source of truth: the floor is cfg.minPremValueCr at every minute,
+ *  exactly what the card/help text show. Revisit only with Charan's decision
+ *  + gate-log evidence. minuteIST kept for call-site compatibility. */
+export function effectiveMinPremValueCr(cfg: TfSelectorConfig, _minuteIST?: number | null): number {
+  return cfg.minPremValueCr;
 }
 
 export function selectTfCandidates(

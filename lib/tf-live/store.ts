@@ -216,7 +216,10 @@ export async function recordTfLiveCapture(input: {
     input.error ?? null
   );
   const idRows = (await prisma.$queryRawUnsafe(`SELECT last_insert_rowid() AS id`)) as { id: number }[];
-  // Hourly opportunistic prune — never blocks the capture path on failure.
+  // Opportunistic prune, OFF-HOURS ONLY (operator review 2026-12-22: the
+  // first version would mass-delete ~5 weeks on the first capture after
+  // deploy, intraday, freezing the app incl. the position guard). The
+  // window/batch guards live in pruneTfLiveCaptures; failure never blocks.
   if (Date.now() - (pruneState.__tfCapturePruneAt ?? 0) > 60 * 60_000) {
     pruneState.__tfCapturePruneAt = Date.now();
     void pruneTfLiveCaptures().catch(() => {});
@@ -224,24 +227,66 @@ export async function recordTfLiveCapture(input: {
   return Number(idRows[0]?.id ?? 0);
 }
 
-/** Retention (audit 2026-12-22: captures grew ~29MB/day unpruned).
- *  Deletes captures older than `retentionDays` and exact same-minute
- *  duplicates (worker retries), keeping the first of each minute. */
-export async function pruneTfLiveCaptures(retentionDays = 30): Promise<void> {
+/** Prune window: IST before 08:30 or from 16:00, or any weekend time.
+ *  Never during market hours / the guard's critical window. Pure. */
+export function isPruneWindowIST(now: Date = new Date()): boolean {
+  const parts = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (k: string) => parts.find((p) => p.type === k)?.value ?? '';
+  if (get('weekday') === 'Sat' || get('weekday') === 'Sun') return true;
+  const minute = Number(get('hour')) * 60 + Number(get('minute'));
+  return minute < 8 * 60 + 30 || minute >= 16 * 60;
+}
+
+export const PRUNE_BATCH_ROWS = 500;
+export const PRUNE_MAX_BATCHES = 20; // ≤10k rows per hourly run, yielding between batches
+
+/** Retention (audit 2026-12-22: captures grew ~29MB/day unpruned), made
+ *  SAFE on operator review: 90-day capture retention (replay/research
+ *  history preserved), 180-day gate log, off-hours only, small batches
+ *  with yields so no single DELETE can freeze the app/guard, and the
+ *  backlog drains incrementally over successive off-hours runs instead
+ *  of one mass delete. Same-minute duplicate payloads (worker retries)
+ *  older than a day are deduped the same batched way. */
+export async function pruneTfLiveCaptures(
+  retentionDays = 90,
+  now: Date = new Date()
+): Promise<{ captures: number; duplicates: number; gateRows: number; skipped?: string }> {
+  if (!isPruneWindowIST(now)) return { captures: 0, duplicates: 0, gateRows: 0, skipped: 'market-hours' };
   await ensureTables();
-  const cutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
-  await prisma.$executeRawUnsafe(`DELETE FROM tf_live_captures WHERE capturedAt < ?`, cutoff);
-  await prisma.$executeRawUnsafe(
-    `DELETE FROM tf_live_captures WHERE payloadHash IS NOT NULL AND id NOT IN (
-       SELECT MIN(id) FROM tf_live_captures
-       WHERE payloadHash IS NOT NULL
-       GROUP BY endpoint, payloadHash, substr(capturedAt, 1, 16)
-     )`
+  const yieldTurn = () => new Promise((r) => setImmediate(r));
+  const batchedDelete = async (sql: string, params: unknown[]): Promise<number> => {
+    let total = 0;
+    for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch++) {
+      const n = await prisma.$executeRawUnsafe(sql, ...params);
+      total += Number(n ?? 0);
+      if (Number(n ?? 0) < PRUNE_BATCH_ROWS) break;
+      await yieldTurn();
+    }
+    return total;
+  };
+  const cutoff = new Date(now.getTime() - retentionDays * 86_400_000).toISOString();
+  const captures = await batchedDelete(
+    `DELETE FROM tf_live_captures WHERE id IN (SELECT id FROM tf_live_captures WHERE capturedAt < ? ORDER BY id LIMIT ${PRUNE_BATCH_ROWS})`,
+    [cutoff]
   );
-  await prisma.$executeRawUnsafe(
-    `DELETE FROM tf_gate_observations WHERE date < date('now', ?)`
-    , `-${retentionDays * 3} days`
-  ).catch(() => {}); // gate log may not exist yet; keep 3x longer (research)
+  const dupCutoff = new Date(now.getTime() - 86_400_000).toISOString();
+  const duplicates = await batchedDelete(
+    `DELETE FROM tf_live_captures WHERE id IN (
+       SELECT c.id FROM tf_live_captures c
+       WHERE c.payloadHash IS NOT NULL AND c.capturedAt < ?
+         AND EXISTS (SELECT 1 FROM tf_live_captures k
+                     WHERE k.endpoint = c.endpoint AND k.payloadHash = c.payloadHash
+                       AND substr(k.capturedAt, 1, 16) = substr(c.capturedAt, 1, 16) AND k.id < c.id)
+       ORDER BY c.id LIMIT ${PRUNE_BATCH_ROWS})`,
+    [dupCutoff]
+  );
+  const gateRows = await batchedDelete(
+    `DELETE FROM tf_gate_observations WHERE rowid IN (SELECT rowid FROM tf_gate_observations WHERE date < date('now', ?) LIMIT ${PRUNE_BATCH_ROWS})`,
+    [`-${retentionDays * 2} days`]
+  ).catch(() => 0); // gate log may not exist yet
+  return { captures, duplicates, gateRows };
 }
 
 const pruneState = globalThis as unknown as { __tfCapturePruneAt?: number };

@@ -75,7 +75,7 @@ interface LivePnl {
   executablePnlRupees: number | null;
   markToBestBidPnlRupees: number | null;
   ltpPnlRupees: number | null;
-  targetPnlRupees: number;
+  targetPnlRupees: number | null;
   updatedAt: string | null;
   fresh: boolean;
 }
@@ -352,12 +352,12 @@ function TradeCard({
           premium: in ₹{trade.entryFillPremium ?? trade.entryPremium}
           {trade.exitFillPremium != null
             ? ` · out ₹${trade.exitFillPremium}`
-            : ` · stop ₹${trade.slPremium} · target ₹${trade.targetPremium}`}
+            : ` · stop ₹${trade.slPremium} · target ${trade.targetPremium > 1_000_000 ? 'off (uncapped)' : `₹${trade.targetPremium}`}`}
         </span>
         {livePnl && (
           <span>
             stream: bid <b className="text-foreground">₹{livePnl.bid ?? '—'}</b> · LTP ₹{livePnl.ltp ?? '—'} · target
-            P&amp;L ₹{livePnl.targetPnlRupees.toLocaleString('en-IN')}
+            P&amp;L {livePnl.targetPnlRupees == null ? 'off (uncapped)' : `₹${livePnl.targetPnlRupees.toLocaleString('en-IN')}`}
           </span>
         )}
       </div>

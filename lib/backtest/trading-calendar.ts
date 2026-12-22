@@ -22,6 +22,43 @@ import { queryRows } from './backtest-store';
 
 const OFFICIAL_CSV = path.join(process.cwd(), 'HolidaycalenderData.csv');
 
+/** Tentative 2027 weekday holidays — NSE had NOT published its official 2027
+ *  circular as of 2026-12-22 (checked that day; exchanges publish mid/late
+ *  December). Dates below are the consensus expected list from government/
+ *  Maharashtra calendars as reported 2026-12-20..22 (e.g. pocketful.in,
+ *  pacllatestnews.com stock-market-holidays-2027; Holi listed 22 Mar by most,
+ *  23 Mar by some — circular will fix it; lunar dates may shift). They exist
+ *  ONLY so 2027 does not fail-closed to a full stop on 1 Jan (operator
+ *  review 2026-12-22): stored with source 'tentative-2027-unconfirmed',
+ *  replaced automatically when the official CSV gains 2027 rows (official
+ *  rows win on the same date; delete this list once the circular lands). */
+export const TENTATIVE_HOLIDAYS_2027: HolidayEntry[] = [
+  { date: '2027-01-26', occasion: 'Republic Day (tentative 2027)' },
+  { date: '2027-03-10', occasion: 'Id-Ul-Fitr (Ramzan Eid) (tentative 2027)' },
+  { date: '2027-03-22', occasion: 'Holi (tentative 2027)' },
+  { date: '2027-03-26', occasion: 'Good Friday (tentative 2027)' },
+  { date: '2027-04-14', occasion: 'Dr. Baba Saheb Ambedkar Jayanti (tentative 2027)' },
+  { date: '2027-04-15', occasion: 'Shri Ram Navami (tentative 2027)' },
+  { date: '2027-04-19', occasion: 'Shri Mahavir Jayanti (tentative 2027)' },
+  { date: '2027-05-17', occasion: 'Bakri Id (tentative 2027)' },
+  { date: '2027-06-16', occasion: 'Muharram (tentative 2027)' },
+  { date: '2027-10-29', occasion: 'Diwali Laxmi Pujan (tentative 2027)' },
+];
+
+/** Loud, deduped (once per day per key) calendar-coverage alert. A calendar
+ *  cliff must never be a SILENT stop (operator review 2026-12-22). */
+export function alertCalendarCoverage(key: string, message: string): void {
+  const host = globalThis as unknown as { __calendarAlertDay?: Record<string, string> };
+  host.__calendarAlertDay ??= {};
+  const today = new Date().toISOString().slice(0, 10);
+  if (host.__calendarAlertDay[key] === today) return;
+  host.__calendarAlertDay[key] = today;
+  console.error(`[TradingCalendar] ${message}`);
+  void import('@/lib/auto-trade/alerts')
+    .then((m) => m.sendCriticalAlert(`🚨 HOLIDAY CALENDAR: ${message}`))
+    .catch(() => {});
+}
+
 export interface HolidayEntry {
   date: string;
   occasion: string | null;
@@ -91,7 +128,16 @@ export async function isVerifiedTradingDay(date: string): Promise<boolean> {
         const rows = await prisma.$queryRawUnsafe<{ date: string }[]>(`SELECT date FROM market_holidays`);
         // Populated table that doesn't list the date verifies it ONLY inside
         // the calendar's coverage years; beyond them we know nothing.
-        if (rows.length > 0) verdict = calendarCoversDate(rows.map((r: { date: string }) => r.date), date);
+        if (rows.length > 0) {
+          const dates = rows.map((r: { date: string }) => r.date);
+          verdict = calendarCoversDate(dates, date);
+          const end = calendarCoverageEnd(dates);
+          if (!verdict) {
+            alertCalendarCoverage('beyond', `calendar coverage ends ${end}; ${date} is UNVERIFIED — new entries fail closed until HolidaycalenderData.csv is updated with the official list. Recording continues.`);
+          } else if (end && date > new Date(Date.parse(end) - 45 * 86_400_000).toISOString().slice(0, 10)) {
+            alertCalendarCoverage('expiring', `calendar coverage ends ${end} (within 45 days) — update HolidaycalenderData.csv with the official next-year list before then.`);
+          }
+        }
       }
     } catch {
       // table may not exist yet — seeding below creates it
@@ -178,14 +224,32 @@ export async function syncHolidays(): Promise<Map<string, string | null>> {
   const now = new Date().toISOString();
 
   const official = parseOfficialCsv();
+  const officialDates = new Set(official.map((h) => h.date));
+  const officialYears = new Set(official.map((h) => h.date.slice(0, 4)));
+  // Tentative next-year rows only while the official CSV has no rows for
+  // that year; once the circular lands in the CSV they vanish on next sync.
+  const tentative = TENTATIVE_HOLIDAYS_2027.filter(
+    (h) => !officialYears.has(h.date.slice(0, 4)) && !officialDates.has(h.date)
+  );
+  for (const h of tentative) {
+    await prisma.$executeRawUnsafe(
+      `INSERT OR REPLACE INTO market_holidays (date, source, detected_at, occasion)
+       VALUES ('${h.date}', 'tentative-2027-unconfirmed', '${now}', ${h.occasion ? `'${esc(h.occasion)}'` : 'NULL'})`,
+    );
+  }
   for (const h of official) {
     await prisma.$executeRawUnsafe(
       `INSERT OR REPLACE INTO market_holidays (date, source, detected_at, occasion)
        VALUES ('${h.date}', 'nse-official-csv', '${now}', ${h.occasion ? `'${esc(h.occasion)}'` : 'NULL'})`,
     );
   }
-  // Official list only — purge anything else (e.g. previously derived rows).
-  await prisma.$executeRawUnsafe(`DELETE FROM market_holidays WHERE source != 'nse-official-csv'`);
+  // Official + tentative only — purge anything else (derived rows, and
+  // tentative rows superseded by an official year).
+  await prisma.$executeRawUnsafe(
+    tentative.length > 0
+      ? `DELETE FROM market_holidays WHERE source NOT IN ('nse-official-csv', 'tentative-2027-unconfirmed')`
+      : `DELETE FROM market_holidays WHERE source != 'nse-official-csv'`
+  );
 
   const all = await prisma.$queryRawUnsafe<{ date: string; occasion: string | null }[]>(
     'SELECT date, occasion FROM market_holidays',
