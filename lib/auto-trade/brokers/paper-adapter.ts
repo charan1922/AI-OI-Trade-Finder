@@ -17,9 +17,14 @@ import {
   type PlacedOrder,
 } from './adapter';
 
-/** Paper fills pay a slippage haircut beyond the touch (audit 2026-12-22):
- *  full-qty fills exactly at bid/ask overstate live results. */
-export const PAPER_SLIPPAGE_PCT = 0.5;
+/** Paper slippage beyond the touch (bid for a sell, ask for a buy). MEASURED
+ *  2026-12-22 on the 16 filled live Fyers trades (2026-07-17..07-29): buys
+ *  filled at or below the approved ask (7 with an ask recorded: −0.9%..+0.8%,
+ *  avg ≈ −0.2%), exits at or above the triggering bid in 9 of 11 (worst: a
+ *  fast stop, POLYCAB −0.9%). So the touch is already a fair fill; the audit's
+ *  0.5%-each-way guess was not supported and would bias paper P&L down.
+ *  Kept as a knob — re-measure on new live fills before changing it. */
+export const PAPER_SLIPPAGE_PCT = 0;
 
 export class PaperAdapter implements BrokerAdapter {
   readonly id = 'paper' as const;
