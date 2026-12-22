@@ -122,6 +122,8 @@ interface TfRaceResponse {
   windowEndMin?: number;
   /** TF's top-N the board and the engine apply (TF_RACE_MAX_RANK) — wording comes from here. */
   rankLimit?: number;
+  missingRanks?: number[];
+  cohort?: { days: number; honestReviewed: number; hits: number; hitRatePct: number | null; avgOutcomeR: number | null } | null;
   error?: string;
 }
 
@@ -848,6 +850,19 @@ export function TfRaceCard() {
         nine checks — the same ones the auto-trader uses — or when its order block triggers (dot 10, door 2:{' '}
         <b className="text-emerald-700 dark:text-emerald-300">TAKE · OB</b>). Participation evidence, not a buy signal by itself.
       </p>
+      {data?.missingRanks && data.missingRanks.length > 0 && (
+        <p className="border-b border-border px-2 py-1 text-[10px] text-muted-foreground">
+          Ranks {data.missingRanks.map((r) => `#${r}`).join(', ')} not shown — ineligible (avoid lot band / no live
+          future), not missing data.
+        </p>
+      )}
+      {data?.cohort && data.cohort.honestReviewed > 0 && (
+        <p className="border-b border-border px-2 py-1 text-[10px] text-muted-foreground">
+          Cohort (last {data.cohort.days}d suggestions, resolved only): {data.cohort.hits}/{data.cohort.honestReviewed}{' '}
+          target-first{data.cohort.hitRatePct != null ? ` (${data.cohort.hitRatePct}%)` : ''}
+          {data.cohort.avgOutcomeR != null ? ` · avg ${data.cohort.avgOutcomeR}R` : ''}. Context, not a promise.
+        </p>
+      )}
       <GateLegend />
       <div className="flex-1 px-2 py-1.5">
         {!data ? (

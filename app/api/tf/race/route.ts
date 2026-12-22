@@ -45,6 +45,8 @@ import { loadVisibleNseLists } from '@/lib/nse/live-lists';
 import { MARKET_SIDEWAYS_GATE, TF_BOARD_MAX_AGE_MIN, TF_RACE_MAX_RANK } from '@/lib/trade-suggest/config';
 import { obDoorBoard, obDoorItemsForCard, type ObDoorBoardRow } from '@/lib/order-blocks/ob-door';
 import { loadRecordedEqPrices } from '@/lib/fyers/quote-snapshots';
+import { missingRanks, verdictExpiry } from '@/app/live/_lib/display-guards';
+import { getStats } from '@/lib/trade-suggest/store';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -244,6 +246,9 @@ async function buildBody(today: string, nowMin: number) {
       verdictNote = 'No TradeFinder board captured today yet.';
     } else if (stale) {
       verdictNote = `This board is from ${date}, not today. TradeFinder's R-Factor is a per-session counter that restarts each morning, so nothing here is a call for today.`;
+    } else if (!stale && verdictExpiry(nowMin, (await entryWindow()).windowEndMin) != null) {
+      // TAKE post-close (WAAREEENER, 2026-12-22): fresh board, expired window.
+      verdictNote = verdictExpiry(nowMin, (await entryWindow()).windowEndMin);
     } else if (boardAgeMin != null && boardAgeMin > TF_BOARD_MAX_AGE_MIN) {
       verdictNote = `Board is ${boardAgeMin} min old (the scanner refuses anything over ${TF_BOARD_MAX_AGE_MIN}) — showing the numbers, withholding the verdict. Check /tf is still capturing.`;
     } else {
@@ -391,9 +396,14 @@ async function buildBody(today: string, nowMin: number) {
     console.warn(`[TfRace] full board unavailable: ${(error as Error).message}`);
   }
 
+  const cohort = await getStats(90).catch(() => null);
   return {
     success: true,
     ...result,
+    missingRanks: missingRanks(board.map((r) => r.rankNow), TF_RACE_MAX_RANK),
+    cohort: cohort
+      ? { days: cohort.days, honestReviewed: cohort.honestReviewed, hits: cohort.hits, hitRatePct: cohort.hitRatePct, avgOutcomeR: cohort.avgOutcomeR }
+      : null,
     stale,
     date,
     board,
