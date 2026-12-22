@@ -102,6 +102,9 @@ export interface TfSymbolContext {
 export interface TfSelectorConfig {
   /** Reject a runner whose accumulation rate is at or below this (frozen R). */
   minDeltaR: number;
+  /** Absolute TF R-Factor floor (audit 2026-12-22): sub-1.0 measured
+   *  -0.317R (t=-11.12); rank alone lets quiet-day top-10 into that band. */
+  minRFactor: number;
   /** Reject a runner whose |TF % change| is below this — no move, no direction. */
   minAbsPctChange: number;
   /** Reject when the options premium pool is below this (₹ Cr). */
@@ -150,6 +153,8 @@ export interface TfCandidate {
 export interface TfSelectorRejections {
   noBoard: number;
   frozenR: number;
+  /** TF R-Factor below the absolute floor. */
+  lowRFactor: number;
   unknownDeltaR: number;
   flatPrice: number;
   noBreakout: number;
@@ -184,6 +189,7 @@ export interface TfSelectorResult {
 const emptyRejections = (): TfSelectorRejections => ({
   noBoard: 0,
   frozenR: 0,
+  lowRFactor: 0,
   unknownDeltaR: 0,
   flatPrice: 0,
   noBreakout: 0,
@@ -223,6 +229,7 @@ export function tfMoveFreshness(ctx: Pick<TfSymbolContext, 'sinceEntryPct' | 'da
  */
 export const DEFAULT_TF_SELECTOR_CONFIG: TfSelectorConfig = {
   minDeltaR: 0.05,
+  minRFactor: 1.0,
   minAbsPctChange: 0.3,
   minPremValueCr: 20,
   maxSinceEntryPct: 2,
@@ -299,10 +306,22 @@ export const OB_DOOR_TF_SELECTOR_CONFIG: TfSelectorConfig = {
  * not check" as "it passed", which is the same fail-closed rule the risk gates
  * keep.
  */
+/** Effective premium-pool floor. Time-scaling was proposed in the audit
+ *  (cumulative pool is stricter early) but REVERTED on operator review
+ *  2026-12-22: scaling loosened the 09:45 floor to ₹8Cr — a trading-rule
+ *  change Charan never approved — while /live still displayed ₹20Cr.
+ *  Single source of truth: the floor is cfg.minPremValueCr at every minute,
+ *  exactly what the card/help text show. Revisit only with Charan's decision
+ *  + gate-log evidence. minuteIST kept for call-site compatibility. */
+export function effectiveMinPremValueCr(cfg: TfSelectorConfig, _minuteIST?: number | null): number {
+  return cfg.minPremValueCr;
+}
+
 export function selectTfCandidates(
   runners: TfRunnerAt[],
   context: Map<string, TfSymbolContext>,
-  cfg: TfSelectorConfig = DEFAULT_TF_SELECTOR_CONFIG
+  cfg: TfSelectorConfig = DEFAULT_TF_SELECTOR_CONFIG,
+  minuteIST?: number | null
 ): TfSelectorResult {
   const rejected = emptyRejections();
   const candidates: TfCandidate[] = [];
@@ -316,6 +335,10 @@ export function selectTfCandidates(
     }
     if (runner.deltaR <= cfg.minDeltaR) {
       rejected.frozenR++;
+      continue;
+    }
+    if (!(runner.rFactorNow >= cfg.minRFactor)) {
+      rejected.lowRFactor++;
       continue;
     }
 
@@ -351,7 +374,7 @@ export function selectTfCandidates(
       rejected.premiumUnknown++;
       continue;
     }
-    if (ctx.premValueCr < cfg.minPremValueCr) {
+    if (ctx.premValueCr < effectiveMinPremValueCr(cfg, minuteIST)) {
       rejected.thinPremium++;
       continue;
     }
@@ -459,6 +482,7 @@ export function describeRejections(r: TfSelectorRejections, considered: number, 
   const parts: [number, string][] = [
     [r.noBoard, 'missing quote/candle context'],
     [r.frozenR, 'R-Factor stopped climbing'],
+    [r.lowRFactor, 'TF R-Factor below the 1.0 floor'],
     [r.unknownDeltaR, 'no earlier board to measure the rate against'],
     [r.flatPrice, 'not moving enough to call a direction'],
     [r.noBreakout, 'has not cleared its opening range'],

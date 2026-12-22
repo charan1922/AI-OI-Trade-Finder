@@ -324,6 +324,14 @@ export async function syncBhavcopy(
     let touched = false;
 
     // bhavcopy_days (one row per symbol) — only when this date is new there.
+    if (needDays && fnoData.size > 0 && eqData.size === 0) {
+      // Audit 2026-12-22: equity file missing while F&O arrived would write
+      // zero eq_close/OHLC rows that then look like real data forever
+      // (INSERT OR IGNORE). Skip the day; next sync retries whole.
+      console.log(`[Bhavcopy] ${dateKey} — equity bhavcopy empty, F&O present; skipping to avoid zero-poisoned rows`);
+      skipped.push(dateKey);
+      continue;
+    }
     if (needDays && fnoData.size > 0) {
       const rows: string[] = [];
       for (const [symbol, fno2] of fnoData) {

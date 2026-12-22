@@ -18,7 +18,12 @@ const dhan = new DhanAdapter();
 /** The venue for a NEW order given the mode it was created under. */
 export function getExecutionAdapter(settings: AutoTradeSettings, mode: AutoTradeSettings['mode']): BrokerAdapter {
   if (mode === 'paper') return paper;
-  return settings.broker === 'dhan' ? dhan : fyers;
+  // Fail CLOSED (audit 2026-12-22): 'off'/unknown used to fall back to the
+  // real Fyers adapter — a config typo could route orders to a live venue.
+  if (mode !== 'approval' && mode !== 'live') throw new Error(`no execution venue for mode '${mode}'`);
+  if (settings.broker === 'dhan') return dhan;
+  if (settings.broker === 'fyers') return fyers;
+  throw new Error(`unknown broker '${String(settings.broker)}' — refusing to route orders`);
 }
 
 /** The venue a specific existing trade lives on (exits must go to the same
@@ -26,5 +31,6 @@ export function getExecutionAdapter(settings: AutoTradeSettings, mode: AutoTrade
 export function getAdapterById(id: string): BrokerAdapter {
   if (id === 'paper') return paper;
   if (id === 'dhan') return dhan;
-  return fyers;
+  if (id === 'fyers') return fyers;
+  throw new Error(`unknown broker id '${id}' — refusing to guess the venue`);
 }

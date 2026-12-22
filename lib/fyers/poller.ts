@@ -301,12 +301,26 @@ async function isMarketHoliday(date: string): Promise<boolean> {
         holiday = true;
         verified = true;
       } else {
-        const countRows = await prisma.$queryRawUnsafe<{ n: number | bigint }[]>(
-          `SELECT COUNT(*) AS n FROM market_holidays`
+        const dateRows = await prisma.$queryRawUnsafe<{ date: string }[]>(
+          `SELECT date FROM market_holidays`
         );
-        // A populated table that doesn't list the date = a real trading day.
+        // A populated table that doesn't list the date = a real trading day,
+        // but ONLY inside the calendar's coverage years (audit 2026-12-22:
+        // past coverage every weekday holiday read as a trading day).
         // An empty table proves nothing — fall through to seeding.
-        if (Number(countRows[0]?.n ?? 0) > 0) verified = true;
+        if (dateRows.length > 0) {
+          const { calendarCoversDate } = await import('@/lib/backtest/trading-calendar');
+          if (calendarCoversDate(dateRows.map((r: { date: string }) => r.date), date)) {
+            verified = true;
+          } else {
+            // Beyond coverage: RECORDING continues (stale holiday ticks are
+            // harmless; a silent recording stop loses irreplaceable data).
+            // Entries still fail closed via isVerifiedTradingDay. Alert loud.
+            const { alertCalendarCoverage } = await import('@/lib/backtest/trading-calendar');
+            alertCalendarCoverage('beyond', `calendar does not cover ${date} — recording continues, new entries fail closed; update HolidaycalenderData.csv.`);
+            return false; // not a known holiday; do not cache
+          }
+        }
       }
     } catch {
       // table may not exist yet (fresh DB) — seeding below creates it
@@ -317,6 +331,12 @@ async function isMarketHoliday(date: string): Promise<boolean> {
       if (map.size === 0) {
         console.error(`${TAG} holiday calendar empty and unseedable — failing CLOSED (treating ${date} as a holiday)`);
         return true; // do not cache a fail-closed verdict — retry next tick
+      }
+      const { calendarCoversDate } = await import('@/lib/backtest/trading-calendar');
+      if (!calendarCoversDate(map.keys(), date)) {
+        const { alertCalendarCoverage } = await import('@/lib/backtest/trading-calendar');
+        alertCalendarCoverage('beyond', `calendar does not cover ${date} — recording continues, new entries fail closed; update HolidaycalenderData.csv.`);
+        return false;
       }
       holiday = map.has(date);
     }

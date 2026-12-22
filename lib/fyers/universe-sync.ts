@@ -147,6 +147,13 @@ async function runSync(date: string): Promise<void> {
       unclassified: plan.unclassified,
       error: null,
     };
+    if (plan.unclassified.length > 0) {
+      // Reported, never guessed (operator rule) — but loudly, once per sync.
+      const { sendCriticalAlert } = await import('@/lib/auto-trade/alerts');
+      sendCriticalAlert(
+        `⚠️ ${plan.unclassified.length} F&O name(s) unclassified (no sector, not tracked): ${plan.unclassified.map((u) => u.symbol).join(', ')}. Add sectors to lib/data/fno_sectors.json.`
+      );
+    }
     console.log(
       `${TAG} synced to the exchange: ${plan.updates.length} lot updates (band moves: ${bandMoves.join(', ') || 'none'}), ` +
         `${plan.additions.length} added (${plan.additions.map((a) => a.symbol).join(', ') || 'none'}), ` +

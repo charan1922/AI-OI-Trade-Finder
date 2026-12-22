@@ -869,7 +869,7 @@ function main(): void {
 
   // ── 18. Missing price data is described as missing, not as a failed range ──
   {
-    const none = { noBoard: 0, frozenR: 0, unknownDeltaR: 0, flatPrice: 0, noBreakout: 0, breakoutUnknown: 3, noTfBeacon: 0, thinPremium: 0, premiumUnknown: 0, moveExhausted: 0, stretchUnknown: 0, chasing: 0, listsUnknown: 0, notInNseLists: 0, quietMove: 0, fadingMove: 0 };
+    const none = { noBoard: 0, frozenR: 0, lowRFactor: 0, unknownDeltaR: 0, flatPrice: 0, noBreakout: 0, breakoutUnknown: 3, noTfBeacon: 0, thinPremium: 0, premiumUnknown: 0, moveExhausted: 0, stretchUnknown: 0, chasing: 0, listsUnknown: 0, notInNseLists: 0, quietMove: 0, fadingMove: 0 };
     const text = describeRejections(none, 3);
     check('rejections: unknown breakout reads as missing price data', /no price data/.test(text) && !/not cleared/.test(text), text);
   }
@@ -918,7 +918,7 @@ function main(): void {
   // ── 21. The summary never says "none tradeable" when something was picked ──
   // Found replaying 2026-10-08 10:25: 3 picks, summary "13 runners, none tradeable".
   {
-    const r = { noBoard: 0, frozenR: 2, unknownDeltaR: 0, flatPrice: 0, noBreakout: 0, breakoutUnknown: 0, noTfBeacon: 0, thinPremium: 4, premiumUnknown: 0, moveExhausted: 0, stretchUnknown: 0, chasing: 0, listsUnknown: 0, notInNseLists: 0, quietMove: 0, fadingMove: 0 };
+    const r = { noBoard: 0, frozenR: 2, lowRFactor: 0, unknownDeltaR: 0, flatPrice: 0, noBreakout: 0, breakoutUnknown: 0, noTfBeacon: 0, thinPremium: 4, premiumUnknown: 0, moveExhausted: 0, stretchUnknown: 0, chasing: 0, listsUnknown: 0, notInNseLists: 0, quietMove: 0, fadingMove: 0 };
     const withPicks = describeRejections(r, 9, 3);
     check('summary: picks are stated, not "none tradeable"', /3 picked/.test(withPicks) && !/none tradeable/.test(withPicks), withPicks);
     check('summary: still "none tradeable" when nothing was picked', /none tradeable/.test(describeRejections(r, 6, 0)));

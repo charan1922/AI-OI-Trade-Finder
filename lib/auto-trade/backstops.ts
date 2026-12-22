@@ -15,7 +15,23 @@ export function targetRupeesForPosition(
   settings: Pick<AutoTradeSettings, 'profitTargetMode' | 'profitTargetRupees'>,
   lots: number
 ): number {
+  // 'off' = uncapped winners experiment (audit 2026-12-22): no cash target;
+  // spot target / trail / square-off still exit. Default stays per_trade.
+  if (settings.profitTargetMode === 'off') return Number.MAX_SAFE_INTEGER;
+  // NOTE: MAX_SAFE_INTEGER is an internal never-hit sentinel ONLY. Every
+  // display/AI/Telegram surface must render it via formatTargetPremium /
+  // isUncappedTargetPremium — raw it showed as ₹18 trillion (review 2026-12-22).
   return settings.profitTargetMode === 'per_lot' ? settings.profitTargetRupees * lots : settings.profitTargetRupees;
+}
+
+/** True when a stored targetPremium is the uncapped sentinel, not a price. */
+export function isUncappedTargetPremium(v: number): boolean {
+  return !Number.isFinite(v) || v > 1_000_000;
+}
+
+/** Display form of a target premium: 'off (uncapped)' for the sentinel. */
+export function formatTargetPremium(v: number): string {
+  return isUncappedTargetPremium(v) ? 'off (uncapped)' : `₹${v}`;
 }
 
 /**

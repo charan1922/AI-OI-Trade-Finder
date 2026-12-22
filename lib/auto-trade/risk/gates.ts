@@ -26,6 +26,12 @@ export interface EntryGateInput {
   /** Refuse picks whose modelled loss at the chart stop exceeds the per-lot budget.
    *  Defaults to ENTRY_STOP_RISK_GATE (OFF since 2026-11-19); checks pass it explicitly. */
   enforceStopRisk?: boolean;
+  /** Modelled loss if every OPEN position hits its premium stop (₹, >=0).
+   *  Validated input only — NOT a gate. A realized+open "halt budget" was
+   *  proposed (audit 2026-12-22) and left out: it re-imposes the per-lot
+   *  stop-risk refusal the operator switched off (2026-11-19), and with halt
+   *  = per-lot ceiling it serializes trades. Add it only with the operator. */
+  openStopRiskRupees?: number;
   settings: AutoTradeSettings;
   /** Date of this entry attempt and the exact contract expiry (YYYY-MM-DD).
    * Required so a stale proposal cannot bypass the expiry-week roll rule. */
@@ -125,6 +131,7 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     ['openLots', x.openLots],
     ['deployedRupees', x.deployedRupees],
     ['dailyRealizedPnl', x.dailyRealizedPnl],
+    ['openStopRiskRupees', x.openStopRiskRupees ?? 0],
     ['lots', x.lots],
     ['settings.maxTradesPerDay', s.maxTradesPerDay],
     ['settings.maxOpenLots', s.maxOpenLots],
@@ -250,7 +257,11 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     // ENTRY_STOP_RISK_GATE off (operator 2026-11-19): the modelled risk is still
     // computed and recorded on the verdict, but neither an over-budget figure nor
     // an unmodellable one refuses the entry. Liquidity checks below still apply.
-    const enforceStopRisk = x.enforceStopRisk ?? ENTRY_STOP_RISK_GATE;
+    // Real money always enforces it (operator 2026-12-22, PR 46): approval and
+    // live refuse a lot whose modelled loss at the chart stop tops the per-lot
+    // budget, or whose risk cannot be modelled. Paper follows the switch.
+    const enforceStopRisk =
+      x.enforceStopRisk ?? (ENTRY_STOP_RISK_GATE || s.mode === 'approval' || s.mode === 'live');
     if (!modelled.ok) {
       if (enforceStopRisk) reasons.push(`risk at the chart stop cannot be computed (${modelled.reason}) — failing closed`);
     } else {
@@ -399,4 +410,19 @@ export function checkStopMove(
   }
 
   return { allow: true, reasons: [] };
+}
+
+
+/** Σ modelled loss at each open position's premium stop. Pure; callers pass
+ *  open trades (entry fill, stop premium, lot size, lots). */
+export function openStopRiskRupees(
+  trades: readonly { entryFillPremium: number | null; entryPremium?: number; slPremium: number; lotSize: number; lots: number }[]
+): number {
+  let total = 0;
+  for (const t of trades) {
+    const entry = t.entryFillPremium ?? t.entryPremium ?? 0;
+    if (!(entry > 0) || !(t.lotSize > 0) || !(t.lots > 0)) continue;
+    total += Math.max(0, entry - Math.max(0, t.slPremium)) * t.lotSize * t.lots;
+  }
+  return Math.round(total * 100) / 100;
 }

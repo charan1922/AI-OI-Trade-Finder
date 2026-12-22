@@ -62,7 +62,7 @@ jobs:
       # Dependabot (.github/dependabot.yml) reads the comment to open version-bump
       # PRs, so pinning stays current without manual chasing (PR#6 review).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24 # match the Dockerfile base (node:24-trixie-slim). Not 26 yet: Prisma 7.10.1 supports Node ^20.19, ^22.12, ^24.0 only (prisma.io system requirements) — move with Prisma 8
       # Provide pnpm exactly as the Docker image does (npm global install of the

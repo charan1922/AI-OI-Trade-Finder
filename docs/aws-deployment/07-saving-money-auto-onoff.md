@@ -5,7 +5,7 @@
 ---
 
 > ⚠️ **2026-12-09 — the 08:15 EventBridge start timer no longer exists.** The box moved to a
-> new AWS account (instance `projectr-app`, 13.127.17.18) and the timer, its IAM role and the
+> new AWS account (instance `projectr-app`, $PROD_HOST) and the timer, its IAM role and the
 > old machines were deleted. Nothing can power a *stopped* box back on, so **keep
 > `AUTO_SHUTDOWN` OFF** (and the `autostop.hold` file in place) or the box would stop at 16:30
 > and stay off until someone starts it by hand. The text below describes the old design.

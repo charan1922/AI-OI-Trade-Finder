@@ -59,8 +59,8 @@ does not ship them — editing `deploy/box/*` in the repo changes nothing on the
 you copy it across:
 
 ```bash
-scp -i <key.pem> deploy/box/autostop.sh ubuntu@13.127.17.18:/tmp/autostop.sh
-ssh -i <key.pem> ubuntu@13.127.17.18 \
+scp -i <key.pem> deploy/box/autostop.sh ubuntu@$PROD_HOST:/tmp/autostop.sh
+ssh -i <key.pem> ubuntu@$PROD_HOST \
   'sudo install -m 755 /tmp/autostop.sh /opt/projectr/autostop.sh && sudo bash -n /opt/projectr/autostop.sh && echo OK'
 ```
 
@@ -75,7 +75,7 @@ sudo AUTOSTOP_GRACE_MIN=45 bash -x /opt/projectr/autostop.sh; tail -5 /opt/proje
 
 - **Browser:** Google sign-in is the norm. The password form is hidden but still live
   at `/login?password=1` — the operator's break-glass path if Google is misconfigured.
-- **SSH:** `ssh -i <key.pem> ubuntu@13.127.17.18`. If it times out, your public IP
+- **SSH:** `ssh -i <key.pem> ubuntu@$PROD_HOST`. If it times out, your public IP
   changed — add it to the security group's port-22 inbound rule (AWS console → EC2 →
   Security Groups).
 

@@ -31,7 +31,7 @@ import {
   scanForOrphanBrokerPositions,
 } from './execution';
 import { nowISTClock } from './config';
-import { runToolLoop } from './decision/providers';
+import { isAiAuthError, probeAiProvider, runToolLoop } from './decision/providers';
 import { commentaryTimeContext } from '@/lib/ai-commentary/generate';
 import type { CycleTimelineRecorder } from '@/lib/ops/cycle-timeline';
 import { releaseRuntimeLease, tryAcquireRuntimeLease } from '@/lib/runtime/lease';
@@ -74,6 +74,8 @@ export interface AutoTradePassOutcome {
 const g = globalThis as unknown as {
   __autoTradePassRunning?: boolean;
   __autoTradeMimoConfigAlert?: string;
+  __autoTradeAiAuthAlert?: string;
+  __autoTradeAiProbe?: { fingerprint: string; okAtMs: number };
 };
 
 /** True while a full engine pass is in flight — the fast guard loop
@@ -225,6 +227,10 @@ export async function runAutoTradePass(
     }
     if (!providerConfigured(settings.aiProvider)) {
       const summary = `AI provider '${settings.aiProvider}' is not configured — pass skipped (guard still ran)`;
+      if (g.__autoTradeAiAuthAlert !== summary) {
+        sendCriticalAlert(`🚨 AUTO-TRADE AI NOT CONFIGURED: ${summary}`);
+        g.__autoTradeAiAuthAlert = summary;
+      }
       await insertDecision({
         date,
         pass: 'system',
@@ -241,6 +247,34 @@ export async function runAutoTradePass(
         guardActions,
         commentaryStored: false,
       };
+    }
+
+    // Credential probe (audit 2026-12-22): presence of a key proves nothing —
+    // a revoked MiMo key 401'd every cycle on 2026-12-21 with no alert.
+    // Probe at most hourly per provider/model; only an AUTH rejection skips
+    // the AI (transient/network probe failures never latch it off).
+    const probeFingerprint = `${settings.aiProvider}:${settings.mimoModel ?? ''}`;
+    const probeFresh =
+      g.__autoTradeAiProbe?.fingerprint === probeFingerprint &&
+      Date.now() - g.__autoTradeAiProbe.okAtMs < 60 * 60_000;
+    if (!probeFresh) {
+      const probe = await probeAiProvider(settings.aiProvider, settings.mimoModel);
+      if (probe.ok) {
+        g.__autoTradeAiProbe = { fingerprint: probeFingerprint, okAtMs: Date.now() };
+        g.__autoTradeAiAuthAlert = undefined;
+      } else if (probe.authRejected) {
+        const summary = `AI provider '${settings.aiProvider}' rejected the credential (HTTP ${probe.status ?? '401/403'}) — AI pass skipped, guard still ran. Fix/rotate the key.`;
+        if (g.__autoTradeAiAuthAlert !== summary) {
+          sendCriticalAlert(`🚨 AUTO-TRADE AI KEY REJECTED: ${summary}`);
+          g.__autoTradeAiAuthAlert = summary;
+        }
+        await insertDecision({
+          date, pass: 'system', provider: settings.aiProvider, model: null,
+          summary, toolTrace: [], promptTokens: null, completionTokens: null,
+        }).catch(() => {});
+        return { ran: true, reason: summary, guardActions, commentaryStored: false };
+      }
+      // transient probe failure: proceed — the real pass will surface it
     }
 
     const rt: ToolRuntime = { scan, settings, date, pass: newPassPolicyState() };
@@ -433,6 +467,17 @@ export async function runAutoTradePass(
   } catch (err) {
     const message = (err as Error).message;
     console.warn(`${TAG} pass failed: ${message}`);
+    // A failed pass must never be silent (audit 2026-12-22): auth rejections
+    // and repeated pass failures page the operator, deduped by message.
+    const alertKey = isAiAuthError(err) ? `auth:${message}` : `pass:${message}`;
+    if (g.__autoTradeAiAuthAlert !== alertKey) {
+      sendCriticalAlert(
+        isAiAuthError(err)
+          ? `🚨 AUTO-TRADE AI KEY REJECTED during pass: ${message} — guard/exits unaffected, entries need a valid key.`
+          : `🚨 AUTO-TRADE PASS FAILED: ${message} — guard ran before the failure; check /logs.`
+      );
+      g.__autoTradeAiAuthAlert = alertKey;
+    }
     try {
       await insertDecision({
         date,

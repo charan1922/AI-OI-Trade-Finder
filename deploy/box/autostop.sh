@@ -17,6 +17,12 @@
 #      fail-safe OFF when the row/table is absent — so it never stops unexpectedly)
 #   4. no auto-trade position is open/placing/pending  (never stop mid-trade)
 #
+# TF RENEWAL CONFLICT (audit 2026-12-22): powering off breaks the ~3h
+# TradeFinder session-renewal chain (PR #43) — the next morning then needs a
+# fresh cURL paste again. Either keep AUTO_SHUTDOWN off, or accept the daily
+# paste. Set AUTOSTOP_KEEP_TF_RENEWAL=1 in the cron env to never stop while
+# renewal is wanted.
+#
 # OPERATOR OVERRIDE (added after the cron powered a hand-started box back off
 # within minutes on a weekend — a deliberate `pnpm box:start` used to be
 # invisible here, and the only escape was racing the cron to the /config toggle):
@@ -87,6 +93,11 @@ if [ "$OPEN" = "ERR" ]; then
 fi
 if [ "$OPEN" != "0" ]; then
   say "skip: $OPEN position(s) open/placing/pending — not stopping"
+  exit 0
+fi
+
+if [ "${AUTOSTOP_KEEP_TF_RENEWAL:-0}" = "1" ]; then
+  say "skip: AUTOSTOP_KEEP_TF_RENEWAL=1 — staying up for TradeFinder session renewal"
   exit 0
 fi
 

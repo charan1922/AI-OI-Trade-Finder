@@ -6,11 +6,11 @@
  *
  * Components:
  * - Brokerage: ₹20 per order (flat rate)
- * - STT: 0.1% on sell side only (Securities Transaction Tax)
- * - Exchange Transaction: 0.03553% on total turnover
+ * - STT: 0.15% on sell side only (Securities Transaction Tax; 0.1% before 2026-04-01, Budget 2026)
+ * - Exchange Transaction: 0.03553% on total turnover (NSE circular NSE/FA/73061, from 2026-03-01)
  * - GST: 18% on (brokerage + exchange txn + SEBI)
  * - SEBI: ₹10 per crore on total turnover
- * - Stamp Duty: 0.004% on buy side only
+ * - Stamp Duty: 0.003% on buy side only (equity options, since 2020-07-01)
  */
 
 export interface CommissionSlab {
@@ -24,11 +24,11 @@ export interface CommissionSlab {
 
 export const DEFAULT_OPTION_SLAB: CommissionSlab = {
   brokeragePerOrder: 20,
-  sttSellRate: 0.001, // 0.1%
+  sttSellRate: 0.0015, // 0.15% from 2026-04-01 (was 0.1%; verified 2026-12-22)
   exchangeTxnRate: 0.0003553, // 0.03553%
   gstRate: 0.18, // 18%
   sebiPerCrore: 10, // ₹10 per crore
-  stampDutyBuyRate: 0.00004, // 0.004%
+  stampDutyBuyRate: 0.00003, // 0.003% — options rate (0.004% was wrong; verified 2026-12-22)
 };
 
 export interface ChargesBreakdown {
@@ -89,4 +89,17 @@ export function estimateEntryCharges(entryPremium: number, quantity: number): Ch
     buyTurnover,
     sellTurnover: buyTurnover,
   });
+}
+
+/** Net round-trip P&L in ₹: gross premium difference minus all charges
+ *  (audit 2026-12-22: auto-trade P&L/halt/target were gross, so the app
+ *  could read profitable while net was negative). */
+export function netOptionPnlRupees(entryPremium: number, exitPremium: number, units: number): number {
+  const gross = (exitPremium - entryPremium) * units;
+  const charges = calculateOptionCharges({
+    numOrders: 2,
+    buyTurnover: entryPremium * units,
+    sellTurnover: exitPremium * units,
+  }).total;
+  return Math.round(gross - charges);
 }

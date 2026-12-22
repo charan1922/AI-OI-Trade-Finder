@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { aggregateSectors } from '@/lib/sector/aggregate';
 import { loadSectorMap } from '@/lib/sector/sector-map';
+import { isMarketHours, todayIST } from '@/lib/market-data';
 
 export const dynamic = 'force-dynamic';
 
@@ -62,7 +63,8 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       source: 'eod',
-      marketOpen: false,
+      marketOpen: isMarketHours(),
+      stale: isMarketHours() && latest !== todayIST(),
       asOf: `${latest}T15:30:00+05:30`,
       sessionDate: latest,
       baseDate: previous,

@@ -1,5 +1,7 @@
 # Database & schema-change playbook
 
+> Set once per shell (IP scrubbed from this public repo 2026-12-22): `export PROD_HOST=<elastic-ip>` — then every command below copy-pastes as-is.
+
 How the databases relate, how to evolve the schema without losing data, and how
 to move data between local and the deployed server. Read this before any DB
 change that touches the deployed app.
@@ -32,7 +34,7 @@ Two ways (the box must be up):
 pnpm db:pull-prod:full
 
 # 2. A consistent copy ON the box (safe while the app runs; SQLite backup API)
-ssh -i ~/.ssh/projectr.pem ubuntu@13.127.17.18 \
+ssh -i ~/.ssh/projectr.pem ubuntu@$PROD_HOST \
   'sudo docker exec -w /app projectr node -e "const D=require(\"better-sqlite3\");new D(\"/app/data/project-r.db\",{readonly:true}).backup(\"/app/data/backups/pre-change.db\").then(()=>console.log(\"ok\"))"'
 ```
 
@@ -70,7 +72,7 @@ server step — deploy the code and it self-creates.
 3. **Back up the server DB** (above), then apply the SQL to it via `prisma db
    execute` inside the container (it runs raw SQL, does NOT drop anything):
    ```bash
-   ssh -i ~/.ssh/projectr.pem ubuntu@13.127.17.18 \
+   ssh -i ~/.ssh/projectr.pem ubuntu@$PROD_HOST \
      "sudo docker exec projectr sh -c \"cd /app && printf '%s' '<your ALTER/CREATE SQL>' | pnpm prisma db execute --stdin --url file:/app/data/project-r.db\""
 4. Deploy the code (push to `prod`). The app now matches.
 
@@ -104,8 +106,8 @@ This is the recommended upgrade when schema changes get frequent. Not set up yet
 Uses the boot-time import hook in the `Dockerfile`:
 
 ```bash
-scp -i ~/.ssh/projectr.pem ./data/project-r.db ubuntu@13.127.17.18:/opt/projectr/data/project-r.db.import
-ssh -i ~/.ssh/projectr.pem ubuntu@13.127.17.18 'sudo docker restart projectr'
+scp -i ~/.ssh/projectr.pem ./data/project-r.db ubuntu@$PROD_HOST:/opt/projectr/data/project-r.db.import
+ssh -i ~/.ssh/projectr.pem ubuntu@$PROD_HOST 'sudo docker restart projectr'
 ```
 
 At boot the app swaps `project-r.db.import` into place (clearing stale WAL) and
@@ -123,7 +125,7 @@ backup.
 
 ## Current IDs (this deployment)
 
-- Host: AWS EC2 `projectr-app` (13.127.17.18, ap-south-1), SSH key `~/.ssh/projectr.pem`, user `ubuntu`.
+- Host: AWS EC2 `projectr-app` ($PROD_HOST, ap-south-1), SSH key `~/.ssh/projectr.pem`, user `ubuntu`.
 - Container `projectr`; the DB volume is `/opt/projectr/data` on the host, mounted at `/app/data`.
 - Everyday commands: see `docs/aws-deployment/08-everyday-commands.md`.
 

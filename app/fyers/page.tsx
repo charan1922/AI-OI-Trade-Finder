@@ -236,7 +236,7 @@ function mergeCoverage(rows: CoverageRow[]): MergedCoverage[] {
   return [...bySymbol.values()].sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
-const fmtCrore = (v: number | null) => (v == null ? '—' : `₹${(v / 1e7).toFixed(0)} Cr`);
+const fmtCrore = (v: number | null) => (v == null || v <= 0 ? '—' : `₹${(v / 1e7).toFixed(0)} Cr`);
 const fmtPctSigned = (v: number | null) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`);
 
 export default function FyersPage() {

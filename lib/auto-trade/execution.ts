@@ -9,6 +9,7 @@
  * attempt after an explicitly rejected/cancelled order.
  */
 
+import { netOptionPnlRupees } from '@/lib/ai-trading/commissions';
 import { alerts, sendCriticalAlert } from './alerts';
 import {
   ENTRY_METRIC_MAX_AGE_MS,
@@ -309,7 +310,7 @@ async function applyExitFill(
   const entryFill = trade.entryFillPremium ?? trade.entryPremium;
   // P&L from the units ACTUALLY sold — a partial fill must never book the
   // full-lot P&L (AT-010: quantity is part of the fill, not just the price).
-  const pnl = Math.round((fill - entryFill) * soldUnits);
+  const pnl = netOptionPnlRupees(entryFill, fill, soldUnits); // net of charges
   await updateOrder(orderId, {
     status: 'filled',
     avgFillPrice: fill,
@@ -792,7 +793,7 @@ async function exitTradeAttempt(trade: AutoTrade, reason: string, aiReason: stri
  *  only when the venue reported a sell average — never estimated. */
 async function closeBrokerFlatTrade(trade: AutoTrade, sellAvg: number | null, reasonDetail: string): Promise<void> {
   const entryFill = trade.entryFillPremium;
-  const pnl = sellAvg != null && entryFill != null ? Math.round((sellAvg - entryFill) * trade.lotSize * trade.lots) : null;
+  const pnl = sellAvg != null && entryFill != null ? netOptionPnlRupees(entryFill, sellAvg, trade.lotSize * trade.lots) : null;
   await updateTrade(trade.id, {
     status: 'closed',
     exitFillPremium: sellAvg,

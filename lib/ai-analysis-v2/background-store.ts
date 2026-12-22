@@ -9,7 +9,7 @@
 
 import { isAllowedMimoModel, MIMO_MODELS } from '@/lib/ai-commentary/client';
 import { prisma } from '@/lib/db';
-import { type AutoActions, DEFAULT_AUTO_ACTIONS, normaliseAutoActions } from './actions';
+import { type AutoActions, normaliseAutoActions } from './actions';
 import { ACTION_KINDS, type ActionKind } from './types';
 import type { WatchKind, WatchParams, WatchStatus } from './watches';
 
@@ -142,8 +142,9 @@ export async function getAutoActions(): Promise<AutoActions> {
     const raw = rows[0]?.autoActionsJson;
     return normaliseAutoActions(raw ? JSON.parse(raw) : null);
   } catch {
-    // A read failure must never make MORE things automatic: fall back to the defaults.
-    return { ...DEFAULT_AUTO_ACTIONS };
+    // Fail to ASK (audit 2026-12-22): defaults have exit/move_stop AUTO, so a
+    // DB read failure silently re-enabled AUTO over the operator's ASK.
+    return Object.fromEntries(ACTION_KINDS.map((k) => [k, false])) as AutoActions;
   }
 }
 

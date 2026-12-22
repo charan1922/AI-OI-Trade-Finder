@@ -10,6 +10,7 @@
  */
 
 import { approveTrade, rejectTrade } from '@/lib/auto-trade/approval';
+import { formatTargetPremium } from '@/lib/auto-trade/backstops';
 import { getAutoTradeSettings, setAutoTradeSetting } from '@/lib/auto-trade/settings';
 import {
   getOpenTrades,
@@ -138,14 +139,14 @@ register('/status', 'Auto-trade engine status', async () => {
     `Open lots: ${exposure.openLots}/${settings.maxOpenLots}`,
     `Deployed: ₹${exposure.deployedRupees.toLocaleString('en-IN')}/₹${settings.maxCapitalRupees.toLocaleString('en-IN')}`,
     `Daily P&L: ${pnl >= 0 ? '+' : ''}₹${pnl.toLocaleString('en-IN')}  (halt @ -₹${settings.dailyLossHaltRupees.toLocaleString('en-IN')})`,
-    `Profit target: ₹${settings.profitTargetRupees.toLocaleString('en-IN')} ${settings.profitTargetMode === 'per_lot' ? 'per lot' : 'per trade'}`,
+    settings.profitTargetMode === 'off' ? 'Profit target: off (uncapped)' : `Profit target: ₹${settings.profitTargetRupees.toLocaleString('en-IN')} ${settings.profitTargetMode === 'per_lot' ? 'per lot' : 'per trade'}`,
     ``,
     `Open positions: ${openTrades.length}`,
   ];
 
   for (const t of openTrades) {
     lines.push(
-      `  • ${t.symbol} ${t.optionType} ${t.strike} — ${t.lots} lot(s) @ ₹${t.entryFillPremium ?? t.entryPremium} · target ₹${t.targetPremium}`
+      `  • ${t.symbol} ${t.optionType} ${t.strike} — ${t.lots} lot(s) @ ₹${t.entryFillPremium ?? t.entryPremium} · target ${formatTargetPremium(t.targetPremium)}`
     );
   }
 
@@ -166,7 +167,7 @@ register('/positions', 'Open positions', async () => {
     const pnlStr = t.realizedPnlRupees != null ? ` (P&L ₹${t.realizedPnlRupees})` : '';
     lines.push(
       `*${t.symbol}* ${t.optionType} ${t.strike}\n` +
-        `  Entry: ₹${entry} | SL: ₹${t.slPremium} | Target: ₹${t.targetPremium}\n` +
+        `  Entry: ₹${entry} | SL: ₹${t.slPremium} | Target: ${formatTargetPremium(t.targetPremium)}\n` +
         `  Lots: ${t.lots} × ${t.lotSize} | Mode: ${t.mode}${pnlStr}\n` +
         `  Reason: ${t.aiReasonEntry.slice(0, 120)}`
     );

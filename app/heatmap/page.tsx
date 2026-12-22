@@ -106,7 +106,7 @@ const LEGEND_GRADIENT = `linear-gradient(to right, ${COLOR_STOPS.map(
   ([p, c]) => `rgb(${c[0]},${c[1]},${c[2]}) ${((p + 3) / 6) * 100}%`,
 ).join(', ')})`;
 
-const fmtCr = (v: number) => `₹${(v / 1e7).toFixed(v >= 1e9 ? 0 : 1)} Cr`;
+const fmtCr = (v: number) => (v <= 0 ? '—' : `₹${(v / 1e7).toFixed(v >= 1e9 ? 0 : 1)} Cr`);
 
 /** Compact "how long ago" for the freshness/staleness indicator. */
 function fmtAgo(ms: number): string {
@@ -566,7 +566,7 @@ export default function HeatmapPage() {
           {isLiveStale &&
             ` — last good live snapshot${ageMs != null ? ` (${fmtAgo(ageMs)})` : ''}; the latest quote call failed, so this is held while we retry every 15s. Still today’s real figures — just not the newest tick.`}
           {isEodClosed &&
-            ' — official NSE bhavcopy (market closed). Live colors resume automatically at 9:15 IST; EOD view updates when you sync NSE data.'}
+            ' — official NSE bhavcopy. This view is EOD-only; intraday colors are not live. EOD view updates when you sync NSE data.'}
           {isSessionClosed &&
             ` — today’s completed session (${data.sessionDate}), built from the recorded 5-min candles (day open→close, turnover summed). Shown right after the 15:30 close; the official NSE bhavcopy view takes over once synced this evening.`}
           {isEodNoLive &&

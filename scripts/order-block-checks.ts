@@ -275,7 +275,7 @@ export function runOrderBlockChecks(check: CheckFn): void {
   const trig = retestItem('SYN', 'CE', hit, 100.8, at('10:42'), W);
   check('retest: a candle back in the zone, price still there → TRIGGERED', trig.status === 'triggered' && trig.triggeredAt === '10:35');
   const plan = retestSpotPlan(trig, 100.8);
-  check('retest: plan = stop at the far edge, TARGET_RR target', plan.slSpot === 100 && plan.targetSpot === Math.round((100.8 + TARGET_RR * 0.8) * 100) / 100 && plan.slBasis === 'order-block');
+  check('retest: plan stop floored to MIN_RISK_PCT beyond far edge, TARGET_RR target', plan.slSpot === 99.79 && plan.targetSpot === Math.round((100.8 + TARGET_RR * 1.008) * 100) / 100 && plan.slBasis === 'order-block');
   check('retest: only the first scan after the trigger candle may act (one bar later → MISSED)', retestItem('SYN', 'CE', hit, 100.8, at('10:46'), W).status === 'missed' && retestItem('SYN', 'CE', hit, 100.8, at('10:44'), W).status === 'triggered');
   check('retest: price already back OUT of the zone → MISSED (no chasing)', retestItem('SYN', 'CE', hit, 101.05, at('10:42'), W).status === 'missed');
   check('retest: price at/through the stop → BROKEN', retestItem('SYN', 'CE', hit, 100, at('10:42'), W).status === 'broken');
@@ -283,7 +283,7 @@ export function runOrderBlockChecks(check: CheckFn): void {
   check('retest: a trigger candle starting at/after 11:00 → expired', retestItem('SYN', 'CE', zone({ state: 'retested', firstRetestAtMs: at('11:05') }), 100.8, at('11:06'), W).status === 'expired');
   const bear = retestItem('SYN', 'PE', zone({ side: 'bearish', state: 'retested', firstRetestAtMs: at('10:40') }), 100.3, at('10:42'), W);
   const bearPlan = retestSpotPlan(bear, 100.3);
-  check('retest: bearish mirror — stop at the zone high, target below', bear.status === 'triggered' && bearPlan.slSpot === 101 && bearPlan.targetSpot === Math.round((100.3 - TARGET_RR * 0.7) * 100) / 100);
+  check('retest: bearish mirror — floored stop beyond zone high, target below', bear.status === 'triggered' && bearPlan.slSpot === 101.3 && bearPlan.targetSpot === Math.round((100.3 - TARGET_RR * 1.003) * 100) / 100);
   const zones = [
     zone({ id: 'early', confirmedAtMs: at('09:40') }),
     zone({ id: 'opp', side: 'bearish', confirmedAtMs: at('10:30') }),

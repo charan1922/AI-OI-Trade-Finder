@@ -41,6 +41,7 @@ async function main(): Promise<void> {
     context: new Map<string, TfSymbolContext>([['AAA', ctx], ['BBB', { ...ctx, breakout: false, tfBeacon: null }]]),
     ltpBySymbol: new Map([['AAA', 100.5]]),
     picked: new Set(['AAA']), door2Eligible: new Set(['BBB']),
+    boardAgeMin: 2, entryKindBySymbol: new Map([['AAA', 'breakout']]),
   }) as GateLogRow[];
 
   check('one row per runner', rows.length === 3);
@@ -57,8 +58,9 @@ async function main(): Promise<void> {
   // ── real SQLite round trip ──
   const written = await recordGateObservations(rows, nowMs);
   check('rows written', written === 3, String(written));
-  const stored = (await prisma.$queryRawUnsafe(`SELECT symbol, picked, orb, pool, door2Eligible FROM tf_gate_observations ORDER BY symbol`)) as Record<string, unknown>[];
+  const stored = (await prisma.$queryRawUnsafe(`SELECT symbol, picked, orb, pool, door2Eligible, boardAgeMin, deltaRSpanMin, door, entryKind FROM tf_gate_observations ORDER BY symbol`)) as Record<string, unknown>[];
   check('three rows stored', stored.length === 3);
+  check('enrichment columns survive the round trip (31-col insert)', stored[0].door === 'breakout' && stored[0].entryKind === 'breakout' && Number(stored[0].boardAgeMin) === 2 && stored[1].door === 'order-block');
   check('flags and gates survive the round trip', Number(stored[0].picked) === 1 && Number(stored[1].orb) === 0 && stored[2].pool === null && Number(stored[1].door2Eligible) === 1);
 
   // A later scan in the same 5-min bucket REPLACES the row (latest wins), not duplicates it.

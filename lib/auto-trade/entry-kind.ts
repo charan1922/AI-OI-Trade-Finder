@@ -69,8 +69,15 @@ export function entryProvenanceForPick(
   if (!(Number.isFinite(item.zoneLow) && Number.isFinite(item.zoneHigh) && item.zoneLow <= item.zoneHigh)) {
     return unknown(`${kind} zone ${item.zoneLow}–${item.zoneHigh} is not a valid range`);
   }
-  if (item.stopSpot !== farEdge || pick.plan.slSpot !== item.stopSpot) {
-    return unknown(`${kind} plan stop ${pick.plan.slSpot} is not the zone's far edge ${farEdge}`);
+  // Plan stop may sit BEYOND the far edge: retestSpotPlan floors the stop
+  // distance to MIN_RISK_PCT (audit 2026-12-22), so a thin zone's plan stop
+  // is further out than the edge. At-or-beyond proves the zone; inside it
+  // (or on the wrong side) does not.
+  const planStop = pick.plan.slSpot;
+  if (planStop == null || !Number.isFinite(planStop)) return unknown(`${kind} pick has no plan stop`);
+  const planBeyondEdge = optionType === 'CE' ? planStop <= farEdge : planStop >= farEdge;
+  if (item.stopSpot !== farEdge || !planBeyondEdge) {
+    return unknown(`${kind} plan stop ${planStop} is not at/beyond the zone's far edge ${farEdge}`);
   }
   return {
     entryKind: kind,

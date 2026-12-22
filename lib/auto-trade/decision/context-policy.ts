@@ -29,7 +29,8 @@ export interface DecisionOpenPosition {
   targetSpot: number | null;
   entryFillPremium: number | null;
   slPremium: number;
-  targetPremium: number;
+  targetPremium: number | null;
+  targetPremiumRead: string;
   livePremium: number | null;
   liveBid: number | null;
   liveAsk: number | null;

@@ -1,3 +1,5 @@
+> **ARCHIVED (July 2026 analysis, pre-TradeFinder system).** Kept for history; describes an older architecture and understates current safety controls. See CLAUDE.md + docs/audit-2026-12-22 findings for current state.
+
 # AI OI Trade Finder — Quant Validation and Entry/Exit Strategy Review
 
 **Repository:** `charan1922/AI-OI-Trade-Finder`  

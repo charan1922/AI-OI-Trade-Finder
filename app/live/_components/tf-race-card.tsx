@@ -545,7 +545,7 @@ function Details({ r }: { r: TfBoardRow }) {
       </div>
       <div>
         <dt className="inline text-muted-foreground">options pool </dt>
-        <dd className="inline">{r.premValueCr == null ? 'no reading' : `₹${Math.round(r.premValueCr)} Cr`}</dd>
+        <dd className="inline">{r.premValueCr == null || r.premValueCr <= 0 ? 'no reading' : `₹${Math.round(r.premValueCr)} Cr`}</dd>
       </div>
       <div>
         <dt className="inline text-muted-foreground">since 09:45 </dt>

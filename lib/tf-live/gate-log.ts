@@ -41,6 +41,12 @@ export interface GateLogRow {
   picked: 0 | 1;
   /** Door 2's eligibility (order-block door, chart-timing checks off) held this scan. */
   door2Eligible: 0 | 1;
+  /** Enrichment (audit 2026-12-22): board age + deltaR span + door/kind, so
+   *  gate tuning can separate stale-input passes from real ones. */
+  boardAgeMin: number | null;
+  deltaRSpanMin: number | null;
+  door: string | null;
+  entryKind: string | null;
 }
 
 const bit = (v: boolean | null): 0 | 1 | null => (v == null ? null : v ? 1 : 0);
@@ -54,6 +60,8 @@ export function buildGateRows(input: {
   ltpBySymbol: ReadonlyMap<string, number | null>;
   picked: ReadonlySet<string>;
   door2Eligible: ReadonlySet<string>;
+  boardAgeMin?: number | null;
+  entryKindBySymbol?: ReadonlyMap<string, string | null>;
 }): GateLogRow[] {
   const bucketTs = Math.floor(input.nowMs / 1000 / BUCKET_SEC) * BUCKET_SEC;
   const istParts = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(
@@ -63,7 +71,7 @@ export function buildGateRows(input: {
   const scanMin = get('hour') * 60 + get('minute');
   return input.runners.map((r) => {
     const ctx = input.context.get(r.symbol);
-    const strip = gateStrip(r.deltaR, r.pctChange, ctx, LIVE_TF_SELECTOR_CONFIG);
+    const strip = gateStrip(r.deltaR, r.pctChange, ctx, LIVE_TF_SELECTOR_CONFIG, { rFactorNow: r.rFactorNow, minuteIST: scanMin });
     const gates = Object.fromEntries(GATE_ORDER.map((k) => [k, bit(strip[k])])) as GateLogRow['gates'];
     return {
       date: input.date,
@@ -84,6 +92,10 @@ export function buildGateRows(input: {
       ltp: input.ltpBySymbol.get(r.symbol) ?? null,
       picked: input.picked.has(r.symbol) ? 1 : 0,
       door2Eligible: input.door2Eligible.has(r.symbol) ? 1 : 0,
+      boardAgeMin: input.boardAgeMin ?? null,
+      deltaRSpanMin: r.deltaRSpanMin ?? null,
+      door: input.picked.has(r.symbol) ? 'breakout' : input.door2Eligible.has(r.symbol) ? 'order-block' : null,
+      entryKind: input.entryKindBySymbol?.get(r.symbol) ?? null,
     };
   });
 }
@@ -120,10 +132,18 @@ export async function ensureGateLogTable(): Promise<void> {
       ltp              REAL,
       picked           INTEGER NOT NULL,
       door2Eligible    INTEGER NOT NULL,
+      boardAgeMin      REAL,
+      deltaRSpanMin    REAL,
+      door             TEXT,
+      entryKind        TEXT,
       recordedAt       TEXT    NOT NULL,
       PRIMARY KEY (date, bucketTs, symbol)
     )
   `);
+  // Idempotent column adds for tables created before enrichment.
+  for (const col of ['boardAgeMin REAL', 'deltaRSpanMin REAL', 'door TEXT', 'entryKind TEXT']) {
+    try { await prisma.$executeRawUnsafe(`ALTER TABLE tf_gate_observations ADD COLUMN ${col}`); } catch { /* exists */ }
+  }
   tableReady = true;
 }
 
@@ -138,8 +158,8 @@ export async function recordGateObservations(rows: readonly GateLogRow[], nowMs:
         `INSERT INTO tf_gate_observations
            (date, bucketTs, scanMin, symbol, side, rank, tfR, deltaR, pctChange,
             orb, beacon, pool, inNseList, climbing, moving, notExtended, notChasing, fresh,
-            poolCr, sinceEntryPct, dayMovePct, firstCandleAdr, fromPrevCloseAdr, ltp, picked, door2Eligible, recordedAt)
-         VALUES (?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?)
+            poolCr, sinceEntryPct, dayMovePct, firstCandleAdr, fromPrevCloseAdr, ltp, picked, door2Eligible, boardAgeMin, deltaRSpanMin, door, entryKind, recordedAt)
+         VALUES (?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(date, bucketTs, symbol) DO UPDATE SET
            scanMin=excluded.scanMin, side=excluded.side, rank=excluded.rank, tfR=excluded.tfR, deltaR=excluded.deltaR,
            pctChange=excluded.pctChange, orb=excluded.orb, beacon=excluded.beacon, pool=excluded.pool,
@@ -147,12 +167,12 @@ export async function recordGateObservations(rows: readonly GateLogRow[], nowMs:
            notExtended=excluded.notExtended, notChasing=excluded.notChasing, fresh=excluded.fresh,
            poolCr=excluded.poolCr, sinceEntryPct=excluded.sinceEntryPct, dayMovePct=excluded.dayMovePct,
            firstCandleAdr=excluded.firstCandleAdr, fromPrevCloseAdr=excluded.fromPrevCloseAdr, ltp=excluded.ltp,
-           picked=excluded.picked, door2Eligible=excluded.door2Eligible, recordedAt=excluded.recordedAt`,
+           picked=excluded.picked, door2Eligible=excluded.door2Eligible, boardAgeMin=excluded.boardAgeMin, deltaRSpanMin=excluded.deltaRSpanMin, door=excluded.door, entryKind=excluded.entryKind, recordedAt=excluded.recordedAt`,
         r.date, r.bucketTs, r.scanMin, r.symbol, r.side, r.rank, r.tfR, r.deltaR, r.pctChange,
         r.gates.orb, r.gates.beacon, r.gates.pool, r.gates.inNseList, r.gates.climbing, r.gates.moving,
         r.gates.notExtended, r.gates.notChasing, r.gates.fresh,
         r.poolCr, r.sinceEntryPct, r.dayMovePct, r.firstCandleAdr, r.fromPrevCloseAdr, r.ltp,
-        r.picked, r.door2Eligible, at
+        r.picked, r.door2Eligible, r.boardAgeMin, r.deltaRSpanMin, r.door, r.entryKind, at
       );
     }
     return rows.length;

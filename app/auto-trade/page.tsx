@@ -26,7 +26,7 @@ interface Settings {
   optionStopPct: number;
   maxRiskPerLotRupees: number;
   dailyLossHaltRupees: number;
-  profitTargetMode: 'per_trade' | 'per_lot';
+  profitTargetMode: 'per_trade' | 'per_lot' | 'off';
   profitTargetRupees: number;
   approvalTtlMin: number;
   /** Entry window + forced square-off, IST minutes from midnight (clamped server-side). */
@@ -75,7 +75,7 @@ interface LivePnl {
   executablePnlRupees: number | null;
   markToBestBidPnlRupees: number | null;
   ltpPnlRupees: number | null;
-  targetPnlRupees: number;
+  targetPnlRupees: number | null;
   updatedAt: string | null;
   fresh: boolean;
 }
@@ -352,12 +352,12 @@ function TradeCard({
           premium: in ₹{trade.entryFillPremium ?? trade.entryPremium}
           {trade.exitFillPremium != null
             ? ` · out ₹${trade.exitFillPremium}`
-            : ` · stop ₹${trade.slPremium} · target ₹${trade.targetPremium}`}
+            : ` · stop ₹${trade.slPremium} · target ${trade.targetPremium > 1_000_000 ? 'off (uncapped)' : `₹${trade.targetPremium}`}`}
         </span>
         {livePnl && (
           <span>
             stream: bid <b className="text-foreground">₹{livePnl.bid ?? '—'}</b> · LTP ₹{livePnl.ltp ?? '—'} · target
-            P&amp;L ₹{livePnl.targetPnlRupees.toLocaleString('en-IN')}
+            P&amp;L {livePnl.targetPnlRupees == null ? 'off (uncapped)' : `₹${livePnl.targetPnlRupees.toLocaleString('en-IN')}`}
           </span>
         )}
       </div>
@@ -675,6 +675,7 @@ export default function AutoTradePage() {
             options={[
               { value: 'per_trade', label: 'Per trade' },
               { value: 'per_lot', label: 'Per lot' },
+              { value: 'off', label: 'Off (uncapped)' },
             ]}
             onSelect={(v) => void setSetting('profitTargetMode', v)}
           />
@@ -786,7 +787,7 @@ export default function AutoTradePage() {
             auto-trader caps deployed premium here. Always <b>1 lot per trade</b>; <b>Max lots</b> is how many can be
             open at once. E.g. ₹30k budget + 1 lot = one affordable lot at a time; ₹60k + 2 = up to two. The{' '}
             <b>₹{s.profitTargetRupees.toLocaleString('en-IN')} profit target</b> is{' '}
-            {s.profitTargetMode === 'per_trade' ? 'fixed for the entire trade' : 'multiplied by the number of lots'} and
+            {s.profitTargetMode === 'off' ? 'OFF — winners uncapped (experiment)' : s.profitTargetMode === 'per_trade' ? 'fixed for the entire trade' : 'multiplied by the number of lots'} and
             is locked into each trade before its order is placed. Existing open/pending trades do not move when this
             setting changes. Entry window{' '}
             <b>

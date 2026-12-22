@@ -1,3 +1,5 @@
+> **ARCHIVED (July 2026 analysis, pre-TradeFinder system).** Kept for history; describes an older architecture and understates current safety controls. See CLAUDE.md + docs/audit-2026-12-22 findings for current state.
+
 # AI-OI Trade Finder — Deep Forensic Analysis & Super-Intelligence Roadmap
 
 **Date:** 19 July 2026 · **Scope:** Full codebase (~50k lines TypeScript, 294 source files) + Auto-Trade & AI Commentary Curriculum (30 pp) · **Method:** Five parallel line-by-line subsystem audits (data engine, scanner/signals, auto-trade/risk, AI layer, platform/security)
