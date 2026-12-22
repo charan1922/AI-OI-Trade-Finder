@@ -247,8 +247,7 @@ export const PRUNE_MAX_BATCHES = 20; // ≤10k rows per hourly run, yielding bet
  *  history preserved), 180-day gate log, off-hours only, small batches
  *  with yields so no single DELETE can freeze the app/guard, and the
  *  backlog drains incrementally over successive off-hours runs instead
- *  of one mass delete. Same-minute duplicate payloads (worker retries)
- *  older than a day are deduped the same batched way. */
+ *  of one mass delete. */
 export async function pruneTfLiveCaptures(
   retentionDays = 90,
   now: Date = new Date()
@@ -268,25 +267,17 @@ export async function pruneTfLiveCaptures(
   };
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000).toISOString();
   const captures = await batchedDelete(
-    `DELETE FROM tf_live_captures WHERE id IN (SELECT id FROM tf_live_captures WHERE capturedAt < ? ORDER BY id LIMIT ${PRUNE_BATCH_ROWS})`,
+    `DELETE FROM tf_live_captures WHERE id IN (SELECT id FROM tf_live_captures WHERE capturedAt < ? ORDER BY capturedAt LIMIT ${PRUNE_BATCH_ROWS})`,
     [cutoff]
-  );
-  const dupCutoff = new Date(now.getTime() - 86_400_000).toISOString();
-  const duplicates = await batchedDelete(
-    `DELETE FROM tf_live_captures WHERE id IN (
-       SELECT c.id FROM tf_live_captures c
-       WHERE c.payloadHash IS NOT NULL AND c.capturedAt < ?
-         AND EXISTS (SELECT 1 FROM tf_live_captures k
-                     WHERE k.endpoint = c.endpoint AND k.payloadHash = c.payloadHash
-                       AND substr(k.capturedAt, 1, 16) = substr(c.capturedAt, 1, 16) AND k.id < c.id)
-       ORDER BY c.id LIMIT ${PRUNE_BATCH_ROWS})`,
-    [dupCutoff]
   );
   const gateRows = await batchedDelete(
     `DELETE FROM tf_gate_observations WHERE rowid IN (SELECT rowid FROM tf_gate_observations WHERE date < date('now', ?) LIMIT ${PRUNE_BATCH_ROWS})`,
     [`-${retentionDays * 2} days`]
   ).catch(() => 0); // gate log may not exist yet
-  return { captures, duplicates, gateRows };
+  // No same-minute duplicate pass: it scanned every payload row per batch
+  // (measured 2.4s per 500-row batch on 26k rows, synchronous — the app and
+  // the guard freeze for it) and ran every hour even when nothing matched.
+  return { captures, duplicates: 0, gateRows };
 }
 
 const pruneState = globalThis as unknown as { __tfCapturePruneAt?: number };

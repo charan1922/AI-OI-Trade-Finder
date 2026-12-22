@@ -49,7 +49,7 @@ export const DEFAULT_SETTINGS: AutoTradeSettings = {
   // never lost more than 1R in a day (worst: −₹2,460) while winning days ran to
   // 5–9R; that asymmetry IS the strategy, not a by-product.
   dailyLossHaltRupees: 2_500,
-  profitTargetMode: 'off', // audit 2026-12-22: ₹1,100 cap cut winners short; trailing/spot exits govern. Stored setting row overrides this default — flip in /auto-trade UI.
+  profitTargetMode: 'per_trade', // fixed cash profit for the whole position; 'off' (uncapped) is selectable in /auto-trade — the operator's call, not a default
   profitTargetRupees: 1_100, // requested default; editable without a redeploy
   maxSpreadPct: 3, // option bid-ask ceiling — see ORDER_ENTRY_MAX_SPREAD_PCT below for the evidence
   approvalTtlMin: 15, // a pending approval is stale after 3 poller cycles

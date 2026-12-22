@@ -27,8 +27,10 @@ export interface EntryGateInput {
    *  Defaults to ENTRY_STOP_RISK_GATE (OFF since 2026-11-19); checks pass it explicitly. */
   enforceStopRisk?: boolean;
   /** Modelled loss if every OPEN position hits its premium stop (₹, >=0).
-   *  The daily halt counts realized + this (audit 2026-12-22: realized-only
-   *  halt let open risk blow through the ceiling). Omitted = 0 (fixtures). */
+   *  Validated input only — NOT a gate. A realized+open "halt budget" was
+   *  proposed (audit 2026-12-22) and left out: it re-imposes the per-lot
+   *  stop-risk refusal the operator switched off (2026-11-19), and with halt
+   *  = per-lot ceiling it serializes trades. Add it only with the operator. */
   openStopRiskRupees?: number;
   settings: AutoTradeSettings;
   /** Date of this entry attempt and the exact contract expiry (YYYY-MM-DD).
@@ -186,16 +188,6 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     reasons.push(`open-lot cap: ${x.openLots} open + ${x.lots} new > max ${s.maxOpenLots}`);
   }
   if (x.symbolTradedToday) reasons.push('symbol already traded today (no re-entry rule)');
-  // Daily halt semantics (operator review 2026-12-22): the halt is a
-  // worst-case BUDGET, not a one-trade serializer. It blocks a NEW entry
-  // only when realized − open stop-risk − THIS candidate's stop-risk would
-  // breach it (candidate risk is added below once modelled; see
-  // haltBudgetCheck). With halt = per-lot ceiling = ₹2,500 and maxOpenLots
-  // 2, the previous realized−open ≤ −halt form blocked every second trade
-  // whenever the first was near the ceiling. Concurrent trades whose
-  // combined worst case fits the budget remain allowed; a first trade that
-  // alone consumes the budget still blocks a second — that IS the budget.
-  const openRisk = Math.max(0, x.openStopRiskRupees ?? 0);
   if (x.dailyRealizedPnl <= -s.dailyLossHaltRupees) {
     reasons.push(`daily loss halt: realized ₹${x.dailyRealizedPnl} ≤ -₹${s.dailyLossHaltRupees}`);
   }
@@ -265,10 +257,9 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
     // ENTRY_STOP_RISK_GATE off (operator 2026-11-19): the modelled risk is still
     // computed and recorded on the verdict, but neither an over-budget figure nor
     // an unmodellable one refuses the entry. Liquidity checks below still apply.
-    // Audit 2026-12-22: the operator's 2026-11-19 OFF decision was for PAPER.
-    // Real-money modes (approval/live) always enforce the per-lot ceiling.
-    const enforceStopRisk =
-      x.enforceStopRisk ?? (ENTRY_STOP_RISK_GATE || s.mode === 'approval' || s.mode === 'live');
+    // One switch for every mode: turning this on for approval/live is the
+    // operator's call (CLAUDE.md: "Do not turn it back on without the operator").
+    const enforceStopRisk = x.enforceStopRisk ?? ENTRY_STOP_RISK_GATE;
     if (!modelled.ok) {
       if (enforceStopRisk) reasons.push(`risk at the chart stop cannot be computed (${modelled.reason}) — failing closed`);
     } else {
@@ -278,12 +269,6 @@ export function checkEntryGates(x: EntryGateInput): GateVerdict {
         dropPct: modelled.dropPct,
         iv: modelled.iv,
       };
-      const candidateRisk = modelled.riskPerLot * x.lots;
-      if (x.dailyRealizedPnl - openRisk - candidateRisk < -s.dailyLossHaltRupees) {
-        reasons.push(
-          `daily loss halt budget: realized ₹${x.dailyRealizedPnl} − open stop-risk ₹${Math.round(openRisk)} − this trade's stop-risk ₹${Math.round(candidateRisk)} would breach -₹${s.dailyLossHaltRupees}`
-        );
-      }
       if (enforceStopRisk && modelled.riskPerLot > maxRiskPerLot) {
         reasons.push(
           `lot risks ₹${modelled.riskPerLot.toLocaleString('en-IN')} if the stock reaches its ₹${x.slSpot} chart stop ` +

@@ -24,6 +24,16 @@ export function targetRupeesForPosition(
   return settings.profitTargetMode === 'per_lot' ? settings.profitTargetRupees * lots : settings.profitTargetRupees;
 }
 
+/** True when a stored targetPremium is the uncapped sentinel, not a price. */
+export function isUncappedTargetPremium(v: number): boolean {
+  return !Number.isFinite(v) || v > 1_000_000;
+}
+
+/** Display form of a target premium: 'off (uncapped)' for the sentinel. */
+export function formatTargetPremium(v: number): string {
+  return isUncappedTargetPremium(v) ? 'off (uncapped)' : `₹${v}`;
+}
+
 /**
  * The premium stop level for an entry at `fill`, as a straight percentage of the
  * option's own price.
@@ -36,17 +46,7 @@ export function targetRupeesForPosition(
  * leaves this free to be what a stop should be: wider than the contract's own
  * noise. See OPTION_STOP_PCT in lib/trade-suggest/config.ts for the evidence.
  */
-/** True when a stored targetPremium is the uncapped sentinel, not a price. */
-export function isUncappedTargetPremium(v: number): boolean {
-  return !Number.isFinite(v) || v > 1_000_000;
-}
-
-/** Display form of a target premium: 'off (uncapped)' for the sentinel. */
-export function formatTargetPremium(v: number): string {
-  return isUncappedTargetPremium(v) ? 'off (uncapped)' : `₹${v}`;
-}
-
-/** Premium stop level(fill: number, stopPct: number = OPTION_STOP_PCT_FALLBACK): number {
+export function stopPremiumForFill(fill: number, stopPct: number = OPTION_STOP_PCT_FALLBACK): number {
   const pct = Number.isFinite(stopPct) && stopPct > 0 && stopPct < 100 ? stopPct : OPTION_STOP_PCT_FALLBACK;
   return Math.round(Math.max(0.05, fill * (1 - pct / 100)) * 100) / 100;
 }

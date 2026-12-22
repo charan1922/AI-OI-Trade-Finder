@@ -35,6 +35,7 @@ import {
   transitionTradeStatus,
 } from './store';
 import { getAutoTradeSettings } from './settings';
+import type { AutoTradeSettings } from './types';
 
 /** Approve one pending proposal: re-gate with fresh numbers, then place. */
 export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
@@ -97,8 +98,9 @@ export async function approveTrade(tradeId: number): Promise<ExecOutcome> {
   // Funds must be checked on the SAME broker placement will use: the one
   // stored on the proposal (operator review 2026-12-22 — settings broker
   // could differ, checking funds on venue A and placing on venue B).
-  const placementSettings =
-    trade.broker === 'dhan' || trade.broker === 'fyers' ? { ...settings, broker: trade.broker } : settings;
+  const storedBroker = trade.broker;
+  const placementSettings: AutoTradeSettings =
+    storedBroker === 'dhan' || storedBroker === 'fyers' ? { ...settings, broker: storedBroker } : settings;
   const adapter = getExecutionAdapter(placementSettings, 'approval');
   const [entriesToday, exposure, pnl, brokerFunds, entryCutoffMin, latch, sessionVerified, blockStaleAutoEntry] =
     await Promise.all([

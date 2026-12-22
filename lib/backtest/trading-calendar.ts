@@ -137,6 +137,17 @@ export async function isVerifiedTradingDay(date: string): Promise<boolean> {
           } else if (end && date > new Date(Date.parse(end) - 45 * 86_400_000).toISOString().slice(0, 10)) {
             alertCalendarCoverage('expiring', `calendar coverage ends ${end} (within 45 days) — update HolidaycalenderData.csv with the official next-year list before then.`);
           }
+          // The tentative 2027 rows extend coverage, which silences both alerts
+          // above — so while any are in use, say so daily until the official
+          // circular replaces them (they are unverified, not NSE's list).
+          if (verdict) {
+            const tentative = await prisma.$queryRawUnsafe<unknown[]>(
+              `SELECT 1 FROM market_holidays WHERE source = 'tentative-2027-unconfirmed' LIMIT 1`
+            );
+            if (tentative.length > 0) {
+              alertCalendarCoverage('tentative', `2027 holidays are TENTATIVE (unofficial guesses, not NSE's circular) — add NSE's official 2027 list to HolidaycalenderData.csv.`);
+            }
+          }
         }
       }
     } catch {
