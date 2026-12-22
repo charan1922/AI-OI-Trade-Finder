@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import type { BreakoutGrade } from '@/lib/breakout';
 import { setupScore, type SetupVerdict } from '../_lib/setup-score';
 import type { LiveUrgencyRow } from '../_lib/types';
-import { fmtCrGuard, illiquidReason } from '../_lib/display-guards';
+import { fmtCrGuard, illiquidLabel, SPREAD_NOT_CHECKED_HELP } from '../_lib/display-guards';
 
 const num = (n: number | null, d = 2): string => (n == null ? '—' : n.toFixed(d));
 
@@ -194,8 +194,8 @@ function simpleSetupReason(reason: string): string {
   if (reason === 'price down + ask-heavy book (supply)')
     return '↘ Price is falling and more sellers are waiting than buyers.';
   if (reason === 'price & book not aligned') return '⚠ Price and buyer/seller pressure do not agree yet.';
-  if (reason === 'no order book' || reason === 'direction unavailable')
-    return '○ There is not enough live buy-and-sell data yet.';
+  if (reason === 'no order book') return `○ ${SPREAD_NOT_CHECKED_HELP}`;
+  if (reason === 'direction unavailable') return '○ There is not enough live buy-and-sell data yet.';
   if (reason.includes('too wide')) return '⚠ Buy and sell prices are too far apart, so trading may cost more.';
   if (reason.startsWith('liquid')) return '✓ Easy to trade right now: the buy/sell price gap is small.';
   if (reason.startsWith('OI building')) return '⚡ New positions are being added quickly, showing fresh interest.';
@@ -218,10 +218,7 @@ function SetupBadge({ v, row }: { v: SetupVerdict; row?: LiveUrgencyRow }) {
         tabIndex={0}
         className={`inline-flex cursor-default items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${s.cls}`}
       >
-        <span>{s.label}</span>
-        {v.level === 'illiquid' && row && (
-          <span className="font-normal opacity-80">· {illiquidReason(row.spreadPct, row.hasDepth)}</span>
-        )}
+        <span>{v.level === 'illiquid' && row ? illiquidLabel(row.spreadPct) : s.label}</span>
         {arrow != null && <span aria-hidden="true">{arrow}</span>}
       </span>
     </SignalTooltip>
@@ -930,9 +927,21 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
               </td>
               <td
                 className={`px-1.5 py-0.5 text-right font-medium tabular-nums ${spreadCls(r.spreadPct)}`}
-                title={r.spreadFromFut ? "Spread of the stock's futures order book (the stock's own book isn't on this feed)" : undefined}
+                title={
+                  r.spreadPct != null
+                    ? r.spreadFromFut
+                      ? "Spread of the stock's futures order book (the stock's own book isn't on this feed)"
+                      : undefined
+                    : lastGood.get(r.symbol)?.spreadPct != null
+                      ? `Last spread this page saw, at ${lastGood.get(r.symbol)!.at}. ${SPREAD_NOT_CHECKED_HELP}`
+                      : SPREAD_NOT_CHECKED_HELP
+                }
               >
-                {r.spreadPct != null ? `${num(r.spreadPct, 3)}%${r.spreadFromFut ? 'ᶠ' : ''}` : lastGood.get(r.symbol)?.spreadPct != null ? `last ${num(lastGood.get(r.symbol)!.spreadPct!, 3)}% ${lastGood.get(r.symbol)!.at}` : 'no book'}
+                {r.spreadPct != null
+                  ? `${num(r.spreadPct, 3)}%${r.spreadFromFut ? 'ᶠ' : ''}`
+                  : lastGood.get(r.symbol)?.spreadPct != null
+                    ? `last ${num(lastGood.get(r.symbol)!.spreadPct!, 3)}% ${lastGood.get(r.symbol)!.at}`
+                    : 'not checked'}
               </td>
               <td className="px-2 py-1">
                 <Imbalance v={r.imbalance} />

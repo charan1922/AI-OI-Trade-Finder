@@ -31,10 +31,18 @@ export function hiddenRunners(
     .sort((a, b) => a.rank - b.rank);
 }
 
-/** Visible reason an Illiquid row is illiquid — never a bare label/blanks. */
-export function illiquidReason(spreadPct: number | null, hasDepth: boolean): string {
-  if (spreadPct == null) return hasDepth ? 'no spread reading' : 'no order book';
-  return `spread ${spreadPct.toFixed(2)}% too wide`;
+/** Why a row has no spread. Measured 2026-12-22 on prod: 168 stocks recorded,
+ *  only 16 had a futures order-book read — the poller reads the book only for
+ *  the names the app may trade (Fyers data budget). So an empty spread means
+ *  "we did not look", never "nobody is trading it". */
+export const SPREAD_NOT_CHECKED_HELP =
+  "Not checked: to stay inside the Fyers data limit, the app reads the order book only for the stocks it may trade (open trades and TF candidates). This stock's book was not read, so its liquidity is unknown — not bad.";
+
+/** Badge text for a row the setup score marks illiquid. An unread spread is
+ *  labelled as unknown, not as illiquid. */
+export function illiquidLabel(spreadPct: number | null): string {
+  if (spreadPct == null) return 'Spread not checked';
+  return `Illiquid · spread ${spreadPct.toFixed(2)}% too wide`;
 }
 
 /** ₹ Cr guard: 0/negative/NaN is unavailable, never "₹0 Cr" as a real value. */

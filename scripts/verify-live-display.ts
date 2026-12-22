@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import {
   fmtCrGuard,
   heatmapStaleNote,
-  illiquidReason,
+  illiquidLabel,
   hiddenRunners,
   verdictExpiry,
 } from '../app/live/_lib/display-guards';
@@ -24,9 +24,9 @@ assert.deepEqual(hiddenRunners(top, new Set(['AAA'])), [
 assert.deepEqual(hiddenRunners(top, new Set(['AAA', 'ITC', 'SBIN'])), []);
 // A short board (fewer than N names) hides nothing — no gap is invented.
 assert.deepEqual(hiddenRunners([{ symbol: 'AAA', rankNow: 1 }], new Set(['AAA'])), []);
-// Illiquid reasons visible.
-assert.equal(illiquidReason(null, false), 'no order book');
-assert.ok(illiquidReason(0.85, true).includes('0.85%'));
+// An unread spread is labelled unknown, never "illiquid"; a wide one says so.
+assert.equal(illiquidLabel(null), 'Spread not checked');
+assert.equal(illiquidLabel(0.85), 'Illiquid · spread 0.85% too wide');
 // ₹0 Cr never rendered as real.
 assert.equal(fmtCrGuard(0), '—');
 assert.equal(fmtCrGuard(null), '—');
