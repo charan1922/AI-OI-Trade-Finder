@@ -3,7 +3,7 @@ import {
   fmtCrGuard,
   heatmapStaleNote,
   illiquidReason,
-  missingRanks,
+  hiddenRunners,
   verdictExpiry,
 } from '../app/live/_lib/display-guards';
 
@@ -11,9 +11,19 @@ import {
 assert.ok(verdictExpiry(15 * 60 + 35, 660)?.includes('expired'));
 assert.ok(verdictExpiry(661, 660)?.includes('11:00'));
 assert.equal(verdictExpiry(600, 660), null);
-// Climbers completeness: duplicate/gap example 1,2,3,3,5 of top 5 -> missing 4.
-assert.deepEqual(missingRanks([1, 2, 3, 3, 5], 5), [4]);
-assert.deepEqual(missingRanks([1, 2, 3], 3), []);
+// Hidden names come from the actual filtered names, sorted by rank.
+const top = [
+  { symbol: 'AAA', rankNow: 1 },
+  { symbol: 'ITC', rankNow: 8 },
+  { symbol: 'SBIN', rankNow: 3 },
+];
+assert.deepEqual(hiddenRunners(top, new Set(['AAA'])), [
+  { rank: 3, symbol: 'SBIN' },
+  { rank: 8, symbol: 'ITC' },
+]);
+assert.deepEqual(hiddenRunners(top, new Set(['AAA', 'ITC', 'SBIN'])), []);
+// A short board (fewer than N names) hides nothing — no gap is invented.
+assert.deepEqual(hiddenRunners([{ symbol: 'AAA', rankNow: 1 }], new Set(['AAA'])), []);
 // Illiquid reasons visible.
 assert.equal(illiquidReason(null, false), 'no order book');
 assert.ok(illiquidReason(0.85, true).includes('0.85%'));

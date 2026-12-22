@@ -17,10 +17,18 @@ export function verdictExpiry(nowMin: number, windowEndMin: number): string | nu
 export const hhmm = (min: number) =>
   `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
-/** Ranks inside top-N not shown (ineligible: avoid lot band / no live future). */
-export function missingRanks(shownRanks: number[], rankLimit: number): number[] {
-  const shown = new Set(shownRanks);
-  return Array.from({ length: rankLimit }, (_, i) => i + 1).filter((r) => !shown.has(r));
+/** TF top-N names the card hides because we can't trade them (not in the
+ *  eligible set: avoid lot band, no live future, or not in our F&O list).
+ *  Built from the ACTUAL filtered names, never inferred from rank gaps — a
+ *  board with fewer than N names has gaps that are not ineligibility. */
+export function hiddenRunners(
+  topN: readonly { symbol: string; rankNow: number }[],
+  eligible: ReadonlySet<string>
+): { rank: number; symbol: string }[] {
+  return topN
+    .filter((r) => !eligible.has(r.symbol))
+    .map((r) => ({ rank: r.rankNow, symbol: r.symbol }))
+    .sort((a, b) => a.rank - b.rank);
 }
 
 /** Visible reason an Illiquid row is illiquid — never a bare label/blanks. */

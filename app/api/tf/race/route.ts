@@ -45,7 +45,7 @@ import { loadVisibleNseLists } from '@/lib/nse/live-lists';
 import { MARKET_SIDEWAYS_GATE, TF_BOARD_MAX_AGE_MIN, TF_RACE_MAX_RANK } from '@/lib/trade-suggest/config';
 import { obDoorBoard, obDoorItemsForCard, type ObDoorBoardRow } from '@/lib/order-blocks/ob-door';
 import { loadRecordedEqPrices } from '@/lib/fyers/quote-snapshots';
-import { missingRanks, verdictExpiry } from '@/app/live/_lib/display-guards';
+import { hiddenRunners, verdictExpiry } from '@/app/live/_lib/display-guards';
 import { getStats } from '@/lib/trade-suggest/store';
 
 export const dynamic = 'force-dynamic';
@@ -192,6 +192,8 @@ async function buildBody(today: string, nowMin: number) {
   // RATE as the signal and the climb demoted to context. `runners` /
   // `newEntrants` above are left untouched for any existing consumer.
   let board: TfBoardRow[] = [];
+  // TF top-N names hidden from the card because we can't trade them.
+  let hidden: { rank: number; symbol: string }[] = [];
   let dropped: DroppedClimber[] = [];
   let climbed: ClimbedStock[] = [];
   // The clock time the board was captured at. Surfaced because the card's
@@ -216,6 +218,7 @@ async function buildBody(today: string, nowMin: number) {
     const eligible = new Set((await getTfEligibleSectors()).keys());
     const full = boardAtMinute(boards, asOfMinute, TF_RACE_MAX_RANK);
     const shown = full.runners.filter((r) => eligible.has(r.symbol));
+    hidden = hiddenRunners(full.runners, eligible);
     const candidates = tfCandidatesAtMinute(boards, asOfMinute, TF_RACE_MAX_RANK, eligible);
     // Only a board that exists has a capture time. Reporting 0 here rendered
     // as "board 00:00", which is a time, not an absence.
@@ -400,7 +403,7 @@ async function buildBody(today: string, nowMin: number) {
   return {
     success: true,
     ...result,
-    missingRanks: missingRanks(board.map((r) => r.rankNow), TF_RACE_MAX_RANK),
+    hidden,
     cohort: cohort
       ? { days: cohort.days, honestReviewed: cohort.honestReviewed, hits: cohort.hits, hitRatePct: cohort.hitRatePct, avgOutcomeR: cohort.avgOutcomeR }
       : null,
