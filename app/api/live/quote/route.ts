@@ -5,6 +5,7 @@ import { isMarketHours, todayIST } from '@/lib/market-data';
 import { approximateTfRFactor, computeRFactor } from '@/lib/r-factor';
 import { getNseOiLatestForSymbols } from '@/lib/fyers/candle-store';
 import { freshestEqQuote, getLatestQuoteSnapshots, type QuoteSnapshot } from '@/lib/fyers/quote-snapshots';
+import { bookSpreadPctRounded } from '@/lib/market-data/book-spread';
 import { getNseOiRowMap, LIVE_PATH_NSE_WAIT_MS } from '@/lib/nse/combined-oi';
 import type { OiStock } from '@/lib/nse/pulse';
 import { addToUniverse } from '@/lib/fyers/symbols';
@@ -264,6 +265,8 @@ async function computeQuotePayload(symbols: string[], includeAllFno = false): Pr
     // display-only, so it cannot alter this evidence grade or order decisions.
     const breakout = evaluateBreakout(getBreakoutContext(s), ltp, r?.rFactor ?? null, changePctOpen);
 
+    const snapQ = quoteSnaps.get(s);
+    const snapSpreadPct = bookSpreadPctRounded(snapQ?.bid, snapQ?.ask);
     return {
       symbol: s,
       ltp,
@@ -274,10 +277,12 @@ async function computeQuotePayload(symbols: string[], includeAllFno = false): Pr
       ask: null,
       spreadPct: null,
       // Display-only liquidity read from the FUTURES book (see LiveUrgencyRow.futSpreadPct).
-      futSpreadPct:
-        futQ?.futBid != null && futQ?.futAsk != null && futQ.futBid > 0 && futQ.futAsk >= futQ.futBid
-          ? Math.round(((futQ.futAsk - futQ.futBid) / ((futQ.futAsk + futQ.futBid) / 2)) * 100 * 1000) / 1000
-          : null,
+      futSpreadPct: bookSpreadPctRounded(futQ?.futBid, futQ?.futAsk),
+      // Display-only: the STOCK's own bid/ask from the batched quotes snapshot
+      // (names outside the priority set). Never put into spreadPct — the
+      // scanner makes its own fresh depth call only when spreadPct is null.
+      snapSpreadPct,
+      snapSpreadAtMs: snapSpreadPct != null ? (snapQ?.tsMs ?? null) : null,
       imbalance:
         futQ && (futQ.buyQty ?? 0) + (futQ.sellQty ?? 0) > 0
           ? (futQ.buyQty ?? 0) / ((futQ.buyQty ?? 0) + (futQ.sellQty ?? 0))

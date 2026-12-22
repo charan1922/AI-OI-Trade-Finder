@@ -39,6 +39,7 @@ import {
 } from '@/lib/fyers/client';
 import { attachFutDepth, attachNseOiPct, fyersBucketFor, pruneCandleHistory, upsertCandles } from '@/lib/fyers/candle-store';
 import { pruneQuoteSnapshotHistory, recordQuoteSnapshots, type QuoteSnapshot } from '@/lib/fyers/quote-snapshots';
+import { parseFyersQuoteValue } from '@/lib/fyers/quote-fields';
 import { getTrackedUniverse, peekUniverse, resolveFutSymbol, toEqSymbol } from '@/lib/fyers/symbols';
 import { getNseCombinedOiPctMap } from '@/lib/nse/combined-oi';
 import { startCycleTimeline } from '@/lib/ops/cycle-timeline';
@@ -653,7 +654,6 @@ export async function runFyersCycle(
     // Everyone outside the priority set: ONE quotes call per 50 symbols.
     if (attachOi && !cycleAborted && snapshotSymbols.length > 0) {
       const snaps: QuoteSnapshot[] = [];
-      const n = (x: unknown) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Number(x) : null);
       for (let i = 0; i < snapshotSymbols.length; i += 50) {
         const batch = snapshotSymbols.slice(i, i + 50);
         try {
@@ -662,19 +662,11 @@ export async function runFyersCycle(
           const data = Array.isArray(res.d) ? (res.d as { n: string; s: string; v: Record<string, unknown> }[]) : [];
           const at = Date.now();
           for (const symbol of batch) {
-            const v = data.find((e) => e.n === toEqSymbol(symbol) && e.s === 'ok')?.v;
-            const ltp = n(v?.lp);
-            if (!v || ltp === null) continue;
-            snaps.push({
-              symbol,
-              tsMs: at,
-              ltp,
-              open: n(v.open_price),
-              high: n(v.high_price),
-              low: n(v.low_price),
-              prevClose: n(v.prev_close_price),
-              volume: n(v.volume),
-            });
+            // Same call, same fields as before, plus the best bid/ask it already
+            // returns (no extra request) — for /live's display-only spread.
+            const q = parseFyersQuoteValue(data.find((e) => e.n === toEqSymbol(symbol) && e.s === 'ok')?.v);
+            if (!q) continue;
+            snaps.push({ symbol, tsMs: at, ...q });
           }
         } catch (err) {
           summary.errors.push({ symbol: '*', stage: 'snapshot', message: (err as Error).message });

@@ -36,7 +36,7 @@ export function hiddenRunners(
  *  the names the app may trade (Fyers data budget). So an empty spread means
  *  "we did not look", never "nobody is trading it". */
 export const SPREAD_NOT_CHECKED_HELP =
-  "Not checked: to stay inside the Fyers data limit, the app reads the order book only for the stocks it may trade (open trades and TF candidates). This stock's book was not read, so its liquidity is unknown — not bad.";
+  "Not checked: no bid/ask came back for this stock this cycle. To stay inside the Fyers data limit, the full order book is read only for the stocks the app may trade (open trades and TF candidates); the rest rely on the 5-min price snapshot. Its liquidity is unknown — not bad.";
 
 /** Badge text for a row the setup score marks illiquid. An unread spread is
  *  labelled as unknown, not as illiquid. */

@@ -704,7 +704,7 @@ function runObDoorCardChecks(check: CheckFn): void {
       raceSrc.includes('loadRecordedEqPrices(')
   );
   const candle = { bucketTs: 1_000_000, open: 10, high: 11, low: 9, close: 10.5 };
-  const snap = (tsMs: number) => ({ symbol: 'X', tsMs, ltp: 12, open: 10, high: 12, low: 9, prevClose: 9.5, volume: 1 });
+  const snap = (tsMs: number) => ({ symbol: 'X', tsMs, ltp: 12, open: 10, high: 12, low: 9, prevClose: 9.5, volume: 1, bid: null, ask: null });
   check(
     'quote rule: a snapshot newer than the candle\'s bar wins; otherwise the candle; neither → undefined',
     freshestEqQuote(candle, snap((1_000_000 + 301) * 1000))?.close === 12 &&

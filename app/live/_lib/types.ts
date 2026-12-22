@@ -17,6 +17,12 @@ export interface LiveUrgencyRow {
    *  ONLY: the /live table falls back to it when the equity spread is missing (always,
    *  since the Fyers switch). The scanner never reads it — its gate stays on the equity book. */
   futSpreadPct?: number | null;
+  /** Spread of the STOCK's own book (% of mid) from the poller's batched quotes
+   *  snapshot (bid/ask in the same call, no extra request), and when it was
+   *  read. DISPLAY ONLY — the scanner never reads it (it makes its own fresh
+   *  depth call when spreadPct is null). */
+  snapSpreadPct?: number | null;
+  snapSpreadAtMs?: number | null;
   /** Bid qty ÷ (bid+ask) in [0,1] — order-flow pressure (the real "urgency" proxy). */
   imbalance: number | null;
   /** Live futures OI and its ratio to the 20-session bhavcopy average (conviction). */
