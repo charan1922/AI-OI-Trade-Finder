@@ -304,9 +304,6 @@ function BreakoutCell({ r }: { r: LiveUrgencyRow }) {
         className={`inline-flex cursor-default items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${s.cls}`}
       >
         <span>{s.label}</span>
-        {v.level === 'illiquid' && row && (
-          <span className="font-normal opacity-80">· {illiquidReason(row.spreadPct, row.hasDepth)}</span>
-        )}
         {levelLabel != null && <span>{levelLabel}</span>}
         {arrow != null && <span aria-hidden="true">{arrow}</span>}
       </span>
