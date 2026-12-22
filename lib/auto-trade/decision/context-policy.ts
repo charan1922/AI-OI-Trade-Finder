@@ -101,6 +101,9 @@ function trimEntryPick(s: TradeSuggestion): Record<string, unknown> {
       combinedOiSlope30m: s.factors.combinedOiSlope30m,
       sectorAligned: s.factors.sectorAligned,
     },
+    // EV/win-probability ranking (priors, shadow-calibrated): prefer high
+    // conviction; a low-conviction pick needs explicit justification or skip.
+    ev: s.ev ?? null,
     reasons: s.reasons.filter((reason) => !/supertrend/i.test(reason)),
     // OUR order-block rule set — advisory context (see the prompt), never a gate.
     orderBlocks: s.orderBlocks ?? null,

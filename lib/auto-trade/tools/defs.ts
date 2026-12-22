@@ -118,8 +118,20 @@ export const AUTO_TRADE_TOOLS: NeutralToolDef[] = [
           type: 'string',
           description: 'One sentence: why this entry, now.',
         },
+        confidence: {
+          type: 'number',
+          description: 'Your honest win probability for THIS entry, 0-100. Logged for calibration; prefer no trade over a low-confidence entry.',
+        },
+        invalidation: {
+          type: 'string',
+          description: 'Concrete level/event that proves this trade wrong.',
+        },
+        whyNotChase: {
+          type: 'string',
+          description: 'Why this entry is not chasing an extended move (timing/stretch evidence).',
+        },
       },
-      required: ['symbol', 'reason'],
+      required: ['symbol', 'reason', 'confidence', 'invalidation', 'whyNotChase'],
       additionalProperties: false,
     },
   },

@@ -952,6 +952,10 @@ export async function runTradeSuggest(
         : null;
 
     const reasons = [
+      ...(() => {
+        const cand = tfBySymbol.get(r.symbol);
+        return cand ? [`🎯 ${cand.ev.read} (shadow rank #${cand.shadowRank}; est. is a prior, being calibrated)`] : [];
+      })(),
       ...(s.extended
         ? [
             `⚠ already moved ${(r.changePctOpen ?? 0) >= 0 ? '+' : ''}${(r.changePctOpen ?? 0).toFixed(1)}% from open — extension recorded as evidence; the TF selector's since-09:45 band decides chase risk`,
@@ -1082,6 +1086,12 @@ export async function runTradeSuggest(
       // Advisory order-block read at the planned entry (operator 2026-11-19).
       orderBlocks: await orderBlockRead(r.symbol, date, s.direction, r.ltp ?? plan.entrySpot),
       entryKind: retest ? 'retest' : obDoor ? 'order-block' : 'breakout',
+      ev: (() => {
+        const cand = tfBySymbol.get(r.symbol);
+        return cand
+          ? { score: cand.ev.score, winProb: cand.ev.winProb, conviction: cand.ev.conviction, confirmations: cand.ev.confirmations, shadowRank: cand.shadowRank, read: cand.ev.read }
+          : null;
+      })(),
       retest,
       obDoor,
     });
@@ -1277,10 +1287,24 @@ async function buildTfSelection(
       // Long 09:15 candle / already ran 2+ normal days → rejected (operator rule 2026-10-09).
       stretch: measureStretch(bars, ltp, side, baselines.get(runner.symbol) ?? null),
       nseLists: nseLists ? listMembership(nseLists, runner.symbol) : null,
+      // EV enrichment (ranking/shadow only): OI build-up direction vs price.
+      // Sector move is computed later in the scan; left unknown here rather
+      // than fabricated (neutral in the score, flagged known:false).
+      oiAligned: (() => {
+        const oi = nseOiRowMap.get(runner.symbol)?.changeInOiPct;
+        if (oi == null || runner.pctChange == null) return null;
+        return Math.sign(oi) === Math.sign(runner.pctChange) && Math.abs(oi) >= 1;
+      })(),
+      spreadPct: row?.spreadPct ?? null,
     });
   }
 
   const result = selectTfCandidates(race.runners, context, undefined, nowMin);
+  if (result.shadowRanking.length > 0) {
+    console.log(
+      `${TAG} EV shadow ranking: ${result.shadowRanking.map((r) => `${r.symbol} ${r.evScore} (${Math.round(r.winProb * 100)}% ${r.conviction})`).join(' > ')} | live order: ${result.candidates.map((c) => c.symbol).join(', ')}`
+    );
+  }
   // Retest eligibility: the same checks minus the four breakout-only ones (selector.ts).
   const breakoutSet = new Set(result.candidates.map((c) => c.symbol));
   const retestCandidates = selectTfCandidates(race.runners, context, RETEST_TF_SELECTOR_CONFIG, nowMin).candidates.filter(
@@ -1318,6 +1342,10 @@ async function buildTfSelection(
         tfRankNow: c.tfRankNow,
         deltaR: c.deltaR,
         premValueCr: c.premValueCr,
+        evScore: c.ev.score,
+        winProb: c.ev.winProb,
+        conviction: c.ev.conviction,
+        shadowRank: c.shadowRank,
         kind: 'breakout' as const,
       })),
     },

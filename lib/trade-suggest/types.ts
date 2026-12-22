@@ -196,6 +196,8 @@ export interface TradeSuggestion {
    *  RETEST (lib/order-blocks/retest.ts), or door 2 — a fresh order block confirmed by the next candle
    *  (lib/order-blocks/ob-door.ts, 2026-12-01). Absent on rows stored before 2026-11-19. */
   entryKind?: 'breakout' | 'retest' | 'order-block';
+  /** EV/win-probability ranking from the TF selector (priors, shadow-measured). */
+  ev?: { score: number; winProb: number; conviction: string; confirmations: number; shadowRank: number; read: string } | null;
   /** The retest watch-list item behind an `entryKind: 'retest'` pick. */
   retest?: RetestWatchItem | null;
   /** The door-2 item behind an `entryKind: 'order-block'` pick. */
@@ -414,6 +416,10 @@ export interface TfSelectionSummary {
     /** TF R-Factor gained over the trailing 30 min — the accumulation RATE. */
     deltaR: number;
     premValueCr: number;
+    evScore?: number;
+    winProb?: number;
+    conviction?: string;
+    shadowRank?: number;
     /** 'retest' = a triggered order-block retest (selected through RETEST_TF_SELECTOR_CONFIG);
      *  'order-block' = door 2 (OB_DOOR_TF_SELECTOR_CONFIG + a confirmed fresh order block). */
     kind?: 'breakout' | 'retest' | 'order-block';

@@ -62,6 +62,7 @@ import type { NseListMembership } from '@/lib/nse/live-lists';
 import type { Stretch } from '@/lib/tf-live/stretch';
 import type { TrendShape } from '@/lib/tf-live/trend-shape';
 import { classifyMoveFreshness, type MoveFreshness, type MoveProfile } from '@/lib/trade-suggest/move-freshness';
+import { scoreEv, shadowRank, type EvScore } from '@/lib/tf-live/ev-score';
 
 /** Per-symbol evidence the selector needs but cannot derive from the TF board. */
 export interface TfSymbolContext {
@@ -97,6 +98,11 @@ export interface TfSymbolContext {
   /** ADVISORY "trend day" chart shape (lib/tf-live/trend-shape.ts) — the /live card's "T"
    *  dot. The selector NEVER reads it; optional so the live scanner need not build it. */
   trendShape?: TrendShape | null;
+  /** EV-score enrichment (ranking/shadow only, never a gate). Null = unknown. */
+  sectorMovePct?: number | null;
+  oiAligned?: boolean | null;
+  beaconAgeMin?: number | null;
+  spreadPct?: number | null;
 }
 
 export interface TfSelectorConfig {
@@ -144,6 +150,10 @@ export interface TfCandidate {
   premValueCr: number;
   sinceEntryPct: number | null;
   breakout: boolean;
+  /** EV/win-probability ranking (priors, shadow-measured; lib/tf-live/ev-score.ts). */
+  ev: EvScore;
+  /** Rank this score WOULD give among all passing names (1 = best). Live order stays TF order. */
+  shadowRank: number;
   /** Human-readable evidence, in the order it was checked. */
   reasons: string[];
 }
@@ -181,6 +191,8 @@ export interface TfSelectorRejections {
 
 export interface TfSelectorResult {
   candidates: TfCandidate[];
+  /** Every passing name in EV-score order (shadow: what ranking would pick). */
+  shadowRanking: { symbol: string; evScore: number; winProb: number; conviction: string }[];
   rejected: TfSelectorRejections;
   /** Runners the race offered before any selector gate ran. */
   considered: number;
@@ -444,6 +456,21 @@ export function selectTfCandidates(
       premValueCr: ctx.premValueCr,
       sinceEntryPct: ctx.sinceEntryPct,
       breakout: ctx.breakout === true,
+      ev: scoreEv({
+        tfRFactor: runner.rFactorNow,
+        deltaR: runner.deltaR,
+        tfClimb: runner.climb,
+        premValueCr: ctx.premValueCr,
+        sinceEntryPct: ctx.sinceEntryPct,
+        firstCandleAdr: ctx.stretch?.firstCandle ?? null,
+        fromPrevCloseAdr: ctx.stretch?.fromPrevCloseAdr ?? null,
+        sectorMovePct: ctx.sectorMovePct ?? null,
+        oiAligned: ctx.oiAligned ?? null,
+        beaconAgeMin: ctx.beaconAgeMin ?? null,
+        spreadPct: ctx.spreadPct ?? null,
+        minuteIST: minuteIST ?? null,
+      }),
+      shadowRank: 0,
       reasons: [
         `TF R-Factor ${runner.rFactorNow.toFixed(2)}, rank #${runner.rankNow} (up ${runner.climb} from #${runner.rankAtBaseline})`,
         `still accumulating: TF R +${runner.deltaR.toFixed(2)} over the last 30 min`,
@@ -470,10 +497,17 @@ export function selectTfCandidates(
       ],
     });
 
-    if (candidates.length >= cfg.maxCandidates) break;
   }
 
-  return { candidates, rejected, considered: runners.length };
+  // EV ranking over ALL passing names (fixes funnel accounting: names past
+  // the cap are now counted/ranked, not silently dropped). Live order stays
+  // TF order; shadowRank + shadowRanking record what EV would have picked.
+  const ranks = shadowRank(candidates);
+  for (const cand of candidates) cand.shadowRank = ranks.get(cand.symbol) ?? 0;
+  const shadowRanking = [...candidates]
+    .sort((a, b) => a.shadowRank - b.shadowRank)
+    .map((cand) => ({ symbol: cand.symbol, evScore: cand.ev.score, winProb: cand.ev.winProb, conviction: cand.ev.conviction }));
+  return { candidates: candidates.slice(0, cfg.maxCandidates), shadowRanking, rejected, considered: runners.length };
 }
 
 /** One-line summary of the selection — what was picked, and why the rest were not. */

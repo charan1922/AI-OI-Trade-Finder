@@ -8,6 +8,7 @@
  */
 
 import { isMarketHours } from '@/lib/market-data';
+import { validatePickSelfCheck } from '../decision/pick-validation';
 import { rankSectorsByActivity } from '@/lib/trade-suggest/sector-rank';
 import { isAutoTradeLiveEnabled } from '@/lib/env';
 import { getNumberSetting, getToggle } from '@/lib/config/feature-toggles';
@@ -568,7 +569,17 @@ export async function executeAutoTradeTool(
         };
       }
       const symbol = String(args.symbol ?? '').toUpperCase();
-      const reason = String(args.reason ?? '').slice(0, 500);
+      // Structured self-check (2026-12-22): malformed entry decisions are
+      // rejected in code. Confidence/invalidation/why-not-chase are appended
+      // to the stored reason for calibration (predicted vs outcome).
+      const selfCheck = validatePickSelfCheck(args);
+      if (!selfCheck.ok) {
+        return {
+          result: { placed: false, reasons: selfCheck.reasons },
+          trace: { name, args, ok: false, summary: `${symbol}: self-check rejected (${selfCheck.reasons[0]})` },
+        };
+      }
+      const reason = `${String(args.reason ?? '').slice(0, 300)} [conf ${selfCheck.check.confidence}% | invalid: ${selfCheck.check.invalidation.slice(0, 120)} | not-chase: ${selfCheck.check.whyNotChase.slice(0, 120)}]`.slice(0, 500);
       const pick = findPick(rt, symbol);
       if (!pick) {
         const result = {
