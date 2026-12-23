@@ -4,6 +4,8 @@ import { getFyersCandles, getPrevSessionLevels, type StoredFyersBar } from '@/li
 import { getSuggestions } from '@/lib/trade-suggest/store';
 import { addToUniverse } from '@/lib/fyers/symbols';
 import { deriveSessionContext } from '@/lib/signals/session-context';
+import { loadRFactorBaselines } from '../_lib/rfactor-baselines';
+import { choosePrevLevels } from '@/app/live/_lib/chart-math';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -48,9 +50,17 @@ export async function GET(req: Request) {
       count: candles.length,
       candles,
       sessionContext: deriveSessionContext(candles),
-      ...(await (async () => { const lv = await getPrevSessionLevels(symbol, date, instParam).catch(() => ({ high: null, low: null, close: null }));
+      ...(await (async () => { const lv = await getPrevSessionLevels(symbol, date, instParam).catch(() => ({ high: null, low: null, close: null, date: null }));
+        // EQ prev levels: bhavcopy first (same basis as the /live board %),
+        // recorded bars only as a dated fallback — see choosePrevLevels.
+        const base = instParam === 'EQ' ? (await loadRFactorBaselines([symbol], date).catch(() => new Map())).get(symbol) : undefined;
+        const prev = choosePrevLevels(
+          base ? { close: base.priorDayClose, high: base.priorDayHigh, low: base.priorDayLow, date: base.priorDayDate } : null,
+          lv,
+        );
         const sug = instParam === 'EQ' ? (await getSuggestions(date).catch(() => [])).filter((x) => x.symbol === symbol).at(-1) : undefined;
-        return { previousClose: lv.close, previousHigh: lv.high, previousLow: lv.low,
+        return { previousClose: prev.previousClose, previousHigh: prev.previousHigh, previousLow: prev.previousLow,
+          previousSessionDate: prev.date, previousLevelsSource: prev.source,
           suggestion: sug ? { optionType: sug.optionType, entry: sug.spotAtSuggest, stop: sug.slSpot, target: sug.targetSpot, suggestedAt: sug.suggestedAt } : null }; })()),
       ...(candles.length === 0 && {
         note: 'No bars yet — symbol enrolled in the Fyers download universe; series backfills within one 5-min cycle.',

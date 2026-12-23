@@ -39,6 +39,26 @@ export function dayHighLow(bars: ChartBar[]): { high: number | null; low: number
   return { high: Math.max(...bars.map((b) => b.high)), low: Math.min(...bars.map((b) => b.low)) };
 }
 export interface PrevLevels { previousClose: number | null; previousHigh: number | null; previousLow: number | null }
+export interface DatedPrevLevels extends PrevLevels { date: string | null; source: 'bhavcopy' | 'recorded' | null }
+/** Choose the chart's prev-session levels. Bhavcopy (the /live board's own
+ * basis) wins: recorded Fyers bars are recorder-priority-limited, so the last
+ * RECORDED session can be older than the previous trading session, which
+ * fakes the header day-% (DIXON/PHOENIXLTD 2026-12-23: chart % disagreed
+ * with board+TradeFinder all morning, capping every 9/9 score). Recorded
+ * levels are only a fallback, and carry their session date so the UI can
+ * label them instead of presenting them as yesterday. */
+export function choosePrevLevels(
+  bhav: { close: number | null; high: number | null; low: number | null; date: string | null } | null,
+  recorded: { close: number | null; high: number | null; low: number | null; date: string | null },
+): DatedPrevLevels {
+  if (bhav && bhav.close != null && bhav.close > 0) {
+    return { previousClose: bhav.close, previousHigh: bhav.high, previousLow: bhav.low, date: bhav.date, source: 'bhavcopy' };
+  }
+  if (recorded.close != null && recorded.close > 0) {
+    return { previousClose: recorded.close, previousHigh: recorded.high, previousLow: recorded.low, date: recorded.date, source: 'recorded' };
+  }
+  return { previousClose: null, previousHigh: null, previousLow: null, date: null, source: null };
+}
 /** Sanity-guard prev-session levels against today's bars. A split/bonus can
  * leave prev close/high/low unadjusted (BOSCHLTD 2026-12-23: prev 54735 vs
  * today ~2910), which squashes the y-axis and fakes a -94% header. Any level
