@@ -137,7 +137,7 @@ const POLL_IDLE_MS = 5 * 60_000;
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 const pct = (v: number | null) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`);
 const chartUrl = (symbol: string) =>
-  `https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(symbol)}&interval=5`;
+  `/chart?symbol=${encodeURIComponent(symbol)}`;
 
 /** IST minute-of-day and whether today is a weekday — for the countdown and poll cadence. */
 function istNow(): { minute: number; weekday: boolean } {

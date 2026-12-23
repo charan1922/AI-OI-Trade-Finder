@@ -875,13 +875,13 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
                   type="button"
                   onClick={() =>
                     window.open(
-                      `https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(r.symbol)}&interval=5`,
+                      `/chart?symbol=${encodeURIComponent(r.symbol)}`,
                       '_blank',
                       'noopener,noreferrer'
                     )
                   }
                   className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-                  title={`Open ${r.symbol} chart on TradingView`}
+                  title={`Open ${r.symbol} live 5-min chart`}
                 >
                   {r.symbol}
                 </button>

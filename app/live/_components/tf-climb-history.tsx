@@ -147,10 +147,10 @@ export function TfClimbHistory() {
               return (
                 <a
                   key={c.symbol}
-                  href={`https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(c.symbol)}&interval=5`}
+                  href={`/chart?symbol=${encodeURIComponent(c.symbol)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={`${c.symbol} — open the TradingView chart`}
+                  aria-label={`${c.symbol} — open the live 5-min chart`}
                   className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:bg-muted/50 ${
                     stillIn ? 'border-violet-400/50 bg-violet-500/5' : 'border-border bg-muted/20'
                   }`}
@@ -169,7 +169,7 @@ export function TfClimbHistory() {
                     className="inline-flex items-center gap-1"
                     title={`${c.symbol} — in TF Climbers ${runsText}${
                       c.runs.length > 1 ? ` (${c.runs.length} separate runs)` : ''
-                    }; best rank #${c.bestRank}. Click to open the TradingView chart.`}
+                    }; best rank #${c.bestRank}. Click to open the live 5-min chart.`}
                   >
                     <span className="tabular-nums text-muted-foreground">
                       {hhmm(c.firstEnteredAt)}→{stillIn ? (live ? 'in' : 'close') : hhmm(c.lastExitedAt!)}
