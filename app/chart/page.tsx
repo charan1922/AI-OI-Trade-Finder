@@ -1,3 +1,4 @@
+import { PageHeaderPortal } from '@/components/page-header-portal';
 import { LiveChart } from './_components/live-chart';
 
 export const dynamic = 'force-dynamic';
@@ -7,9 +8,12 @@ export const dynamic = 'force-dynamic';
 export default async function ChartPage({ searchParams }: { searchParams: Promise<{ symbol?: string }> }) {
   const { symbol } = await searchParams;
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-2 p-3">
-      <h1 className="text-base font-bold text-foreground">Live 5-min chart</h1>
-      <p className="text-xs text-muted-foreground">Recorded Fyers bars · VWAP · EMA 9/21 · ORB · order blocks · prev-day S/R · stale warning. TradingView link is secondary and 15-min delayed.</p>
+    // Fills the screen below the app header (h-12) minus <main>'s padding (p-3 / sm:p-6),
+    // so the whole chart is visible without scrolling; the chart box takes what is left.
+    <div className="mx-auto flex h-[calc(100dvh-4.5rem)] min-h-[480px] w-full max-w-7xl flex-col gap-2 sm:h-[calc(100dvh-6rem)]">
+      <PageHeaderPortal>
+        <h1 className="truncate text-sm font-semibold text-foreground">Live 5-min chart</h1>
+      </PageHeaderPortal>
       <LiveChart initialSymbol={(symbol ?? 'RELIANCE').toUpperCase()} />
     </div>
   );

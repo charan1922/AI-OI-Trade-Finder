@@ -24,6 +24,16 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
   const [on, setOn] = useState<Record<Toggle, boolean>>({ VWAP: true, EMA: true, ORB: true, 'Order blocks': true, 'Prev day': true, 'Day H/L': true, Suggestion: true });
   const [now, setNow] = useState(0);
   const svgRef = useRef<SVGSVGElement>(null);
+  // The chart is drawn at the box's real pixel size so it fills the space left
+  // on screen (no page scroll) and its text stays the same size at any width.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    if (!box) return;
+    const ro = new ResizeObserver(([e]) => setSize({ w: Math.round(e.contentRect.width), h: Math.round(e.contentRect.height) }));
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [box]);
 
   useEffect(() => {
     // Deferred a tick per the repo's set-state-in-effect pattern (login page).
@@ -65,7 +75,7 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
   const prev = sanePrevLevels(bars, { previousClose: data?.previousClose ?? null, previousHigh: data?.previousHigh ?? null, previousLow: data?.previousLow ?? null });
   const last = bars.at(-1); const pct = last && prev.previousClose ? ((last.close - prev.previousClose) / prev.previousClose) * 100 : null;
 
-  const W = 960, H = 440, VH = 64, padL = 8, padR = 64, padT = 10, axisH = 18;
+  const W = size.w || 960, H = size.h || 440, VH = Math.min(64, Math.round(H * 0.15)), padL = 8, padR = 64, padT = 26, axisH = 18; // padT leaves room for the hover readout
   const plotH = H - VH - axisH - padT;
   const levels = [prev.previousClose, on['Prev day'] ? prev.previousHigh : null, on['Prev day'] ? prev.previousLow : null,
     on.ORB ? data?.sessionContext.openRangeHigh : null, on.ORB ? data?.sessionContext.openRangeLow : null,
@@ -90,7 +100,7 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
   const chip = (s: string) => <button key={s} onClick={() => pick(s)} className={`rounded-full border px-2.5 py-1 text-xs ${s === symbol ? 'bg-foreground text-background' : 'border-border'}`}>{s}</button>;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); pick(input); }}>
         <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Search symbol e.g. RELIANCE" aria-label="Symbol search" className="min-w-44 flex-1 rounded bg-muted px-3 py-2 text-sm uppercase sm:flex-none" />
         <button className="rounded bg-foreground px-4 py-2 text-sm text-background">Load</button>
@@ -111,8 +121,9 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
           <p className={`text-xs ${stale.stale ? 'font-semibold text-amber-500' : 'text-muted-foreground'}`}>
             Last bar {stale.lastBarTs ? istTime(stale.lastBarTs) : '—'} IST{stale.stale ? ` · STALE (${stale.ageMin?.toFixed(0)} min old)` : ' · live'} · VWAP {vw.at(-1) != null ? vw.at(-1)!.toFixed(2) : atp != null ? `${atp.toFixed(2)} (ATP)` : 'unavailable'} · EMA9 {ema9.at(-1)?.toFixed(2) ?? '—'} · EMA21 {ema21.at(-1)?.toFixed(2) ?? '—'} · ORB {data!.sessionContext.openRangeComplete ? 'complete' : 'partial'} · Order blocks {blocks.length}{ob?.data && !ob.data.atrReady ? ' (ATR warming up)' : ''}
           </p>
-          <div className="min-h-5 text-xs tabular-nums">{hb ? `${istTime(hb.bucketTs)} IST · O ${hb.open.toFixed(2)} H ${hb.high.toFixed(2)} L ${hb.low.toFixed(2)} C ${hb.close.toFixed(2)} · Vol ${hb.volume.toLocaleString('en-IN')} · VWAP ${vw[hover!]?.toFixed(2) ?? '—'} · EMA9 ${ema9[hover!]?.toFixed(2) ?? '—'} EMA21 ${ema21[hover!]?.toFixed(2) ?? '—'}` : 'Hover / tap chart for OHLCV + VWAP'}</div>
-          <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full touch-pan-y rounded border border-border bg-card" role="img" aria-label={`${symbol} 5 minute chart`}
+          <div ref={setBox} className="relative min-h-[220px] flex-1 overflow-hidden rounded border border-border bg-card">
+          <div className="pointer-events-none absolute left-2 top-1 z-10 rounded bg-card/85 px-1.5 py-0.5 text-xs tabular-nums">{hb ? `${istTime(hb.bucketTs)} IST · O ${hb.open.toFixed(2)} H ${hb.high.toFixed(2)} L ${hb.low.toFixed(2)} C ${hb.close.toFixed(2)} · Vol ${hb.volume.toLocaleString('en-IN')} · VWAP ${vw[hover!]?.toFixed(2) ?? '—'} · EMA9 ${ema9[hover!]?.toFixed(2) ?? '—'} EMA21 ${ema21[hover!]?.toFixed(2) ?? '—'}` : 'Hover / tap chart for OHLCV + VWAP'}</div>
+          <svg ref={svgRef} width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 touch-pan-y" role="img" aria-label={`${symbol} 5 minute chart`}
             onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)}>
             {ticks.map((p) => <g key={p}><line x1={padL} x2={W - padR} y1={y(p)} y2={y(p)} stroke="#888" strokeOpacity="0.15" /><text x={W - padR + 4} y={y(p) + 3} fontSize="10" fill="#888">{p.toFixed(2)}</text></g>)}
             {on['Order blocks'] && blocks.map((b) => { const i0 = barIndexAtMs(bars, b.originStartMs); const bull = b.side === 'bullish'; return (
@@ -140,7 +151,8 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
             {last && hline(last.close, last.close >= (prev.previousClose ?? last.close) ? '#16a34a' : '#dc2626', 'Last', '1 0')}
             {hover != null && hb && <g><line x1={x(hover)} x2={x(hover)} y1={padT} y2={H - axisH} stroke="#888" strokeDasharray="3 3" /><circle cx={x(hover)} cy={y(hb.close)} r="3.5" fill="none" stroke="#888" /></g>}
           </svg>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">Purple VWAP · blue EMA9 · orange EMA21 · amber ORB 9:15–9:45 · shaded zones = order blocks (existing OB engine, EQ bars) with BOS/CHoCH · sky = prev-day high/low S/R · grey dotted = day high/low. Source: recorded Fyers bars, refresh 60s. Not TradingView.</p>
+          </div>
+          <p className="truncate text-[11px] text-muted-foreground" title="Purple VWAP · blue EMA9 · orange EMA21 · amber ORB 9:15–9:45 · shaded zones = order blocks (existing OB engine, EQ bars) with BOS/CHoCH · sky = prev-day high/low S/R · grey dotted = day high/low. Source: recorded Fyers bars, refresh 60s. Not TradingView.">Purple VWAP · blue EMA9 · orange EMA21 · amber ORB 9:15–9:45 · shaded zones = order blocks (existing OB engine, EQ bars) with BOS/CHoCH · sky = prev-day high/low S/R · grey dotted = day high/low. Source: recorded Fyers bars, refresh 60s. Not TradingView.</p>
         </>)}
     </div>
   );

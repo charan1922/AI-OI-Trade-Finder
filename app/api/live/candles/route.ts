@@ -6,6 +6,7 @@ import { addToUniverse } from '@/lib/fyers/symbols';
 import { deriveSessionContext } from '@/lib/signals/session-context';
 import { loadRFactorBaselines } from '../_lib/rfactor-baselines';
 import { choosePrevLevels } from '@/app/live/_lib/chart-math';
+import { loadOfficialHolidayDates } from '@/lib/backtest/trading-calendar';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -52,11 +53,12 @@ export async function GET(req: Request) {
       sessionContext: deriveSessionContext(candles),
       ...(await (async () => { const lv = await getPrevSessionLevels(symbol, date, instParam).catch(() => ({ high: null, low: null, close: null, date: null }));
         // EQ prev levels: bhavcopy first (same basis as the /live board %),
-        // recorded bars only as a dated fallback — see choosePrevLevels.
+        // recorded bars only as a fallback; either only if it is the previous session — see choosePrevLevels.
         const base = instParam === 'EQ' ? (await loadRFactorBaselines([symbol], date).catch(() => new Map())).get(symbol) : undefined;
         const prev = choosePrevLevels(
           base ? { close: base.priorDayClose, high: base.priorDayHigh, low: base.priorDayLow, date: base.priorDayDate } : null,
           lv,
+          { today: date, holidays: await loadOfficialHolidayDates() },
         );
         const sug = instParam === 'EQ' ? (await getSuggestions(date).catch(() => [])).filter((x) => x.symbol === symbol).at(-1) : undefined;
         return { previousClose: prev.previousClose, previousHigh: prev.previousHigh, previousLow: prev.previousLow,

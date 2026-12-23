@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { barIndexAtMs, choosePrevLevels, dayHighLow, emaSeries, latestAtp, sanePrevLevels, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
+import { barIndexAtMs, choosePrevLevels, isPreviousSession, dayHighLow, emaSeries, latestAtp, sanePrevLevels, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
 import { deriveSessionContext } from '../lib/signals/session-context';
 
 const t0 = Date.UTC(2026, 11, 23, 3, 45) / 1000; // 09:15 IST
@@ -43,13 +43,29 @@ assert.deepEqual(sanePrevLevels(ref, { previousClose: 0, previousHigh: Number.Na
   { previousClose: null, previousHigh: null, previousLow: null, unadjusted: false });
 // Prev-level source choice: bhavcopy (board basis) beats a stale recorded
 // session (DIXON 2026-12-23 chart prev 12895 vs board-implied ~12568).
+// Previous session = the trading day right before today (weekends + official holidays skipped).
+const hol = new Set(['2026-12-25']);
+assert.equal(isPreviousSession('2026-12-22', '2026-12-23', hol), true, 'Tue -> Wed');
+assert.equal(isPreviousSession('2026-12-18', '2026-12-21', hol), true, 'Fri -> Mon across weekend');
+assert.equal(isPreviousSession('2026-12-24', '2026-12-28', hol), true, 'Thu -> Mon across Christmas');
+assert.equal(isPreviousSession('2026-12-24', '2026-12-28', new Set()), false, 'unlisted weekday in between fails closed');
+assert.equal(isPreviousSession('2026-12-09', '2026-12-23', hol), false, '9 Dec is not yesterday');
+assert.equal(isPreviousSession('2026-12-23', '2026-12-23', hol), false, 'today is not previous');
+assert.equal(isPreviousSession(null, '2026-12-23', hol), false, 'no date');
+assert.equal(isPreviousSession('bad', '2026-12-23', hol), false, 'bad date');
+// Real prod values 2026-12-23: DIXON bhavcopy 22 Dec; newest recorded EQ day 9 Dec.
+const s23 = { today: '2026-12-23', holidays: hol };
+const dixonBhav = { close: 12605, high: 12779, low: 12505, date: '2026-12-22' };
+const dixonRec = { close: 12895, high: 13747, low: 12801, date: '2026-12-09' };
+assert.deepEqual(choosePrevLevels(dixonBhav, dixonRec, s23),
+  { previousClose: 12605, previousHigh: 12779, previousLow: 12505, date: '2026-12-22', source: 'bhavcopy' }, 'DIXON uses NSE 22 Dec');
+assert.deepEqual(choosePrevLevels(null, dixonRec, s23),
+  { previousClose: null, previousHigh: null, previousLow: null, date: null, source: null }, '9 Dec bars are never shown as yesterday');
+assert.deepEqual(choosePrevLevels({ ...dixonBhav, date: '2026-12-21' }, dixonRec, s23),
+  { previousClose: null, previousHigh: null, previousLow: null, date: null, source: null }, 'bhavcopy missing yesterday -> hidden');
+assert.deepEqual(choosePrevLevels(null, { close: 1240, high: 1250, low: 1225, date: '2026-12-22' }, s23),
+  { previousClose: 1240, previousHigh: 1250, previousLow: 1225, date: '2026-12-22', source: 'recorded' }, 'recorded bars of yesterday still used (FUT path)');
 assert.deepEqual(
-  choosePrevLevels({ close: 12568, high: 12700, low: 12400, date: '2026-12-22' }, { close: 12895, high: 13000, low: 12700, date: '2026-12-19' }),
-  { previousClose: 12568, previousHigh: 12700, previousLow: 12400, date: '2026-12-22', source: 'bhavcopy' });
-assert.deepEqual(
-  choosePrevLevels(null, { close: 12895, high: 13000, low: 12700, date: '2026-12-19' }),
-  { previousClose: 12895, previousHigh: 13000, previousLow: 12700, date: '2026-12-19', source: 'recorded' });
-assert.deepEqual(
-  choosePrevLevels({ close: null, high: null, low: null, date: null }, { close: null, high: null, low: null, date: null }),
+  choosePrevLevels({ close: null, high: null, low: null, date: null }, { close: null, high: null, low: null, date: null }, s23),
   { previousClose: null, previousHigh: null, previousLow: null, date: null, source: null });
 console.log('verify-live-chart: all pass');

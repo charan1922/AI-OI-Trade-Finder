@@ -40,21 +40,43 @@ export function dayHighLow(bars: ChartBar[]): { high: number | null; low: number
 }
 export interface PrevLevels { previousClose: number | null; previousHigh: number | null; previousLow: number | null }
 export interface DatedPrevLevels extends PrevLevels { date: string | null; source: 'bhavcopy' | 'recorded' | null }
+/** True when `candidate` (YYYY-MM-DD) is the trading session immediately
+ * before `today`: earlier, at most 14 days back, and every day strictly
+ * between them is a weekend or an official NSE holiday. An unlisted weekday
+ * in between is a session we have no row for, so the candidate is NOT
+ * yesterday (fails closed). */
+export function isPreviousSession(candidate: string | null, today: string, holidays: ReadonlySet<string>): boolean {
+  if (!candidate) return false;
+  const DAY = 86_400_000;
+  const c = Date.parse(`${candidate}T00:00:00Z`), t = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(c) || !Number.isFinite(t) || c >= t || t - c > 14 * DAY) return false;
+  for (let ms = c + DAY; ms < t; ms += DAY) {
+    const d = new Date(ms);
+    if (d.getUTCDay() === 0 || d.getUTCDay() === 6) continue;
+    if (holidays.has(d.toISOString().slice(0, 10))) continue;
+    return false;
+  }
+  return true;
+}
 /** Choose the chart's prev-session levels. Bhavcopy (the /live board's own
  * basis) wins: recorded Fyers bars are recorder-priority-limited, so the last
  * RECORDED session can be older than the previous trading session, which
  * fakes the header day-% (DIXON/PHOENIXLTD 2026-12-23: chart % disagreed
  * with board+TradeFinder all morning, capping every 9/9 score). Recorded
- * levels are only a fallback, and carry their session date so the UI can
- * label them instead of presenting them as yesterday. */
+ * levels are only a fallback. EITHER source is used only when its date is
+ * the session right before `today` (isPreviousSession): a dated label did
+ * not stop an old day driving the header % (DIXON's newest recorded EQ day
+ * on 2026-12-23 was 2026-12-09), so an older day is hidden, never shown. */
 export function choosePrevLevels(
   bhav: { close: number | null; high: number | null; low: number | null; date: string | null } | null,
   recorded: { close: number | null; high: number | null; low: number | null; date: string | null },
+  session: { today: string; holidays: ReadonlySet<string> },
 ): DatedPrevLevels {
-  if (bhav && bhav.close != null && bhav.close > 0) {
+  const isPrev = (d: string | null) => isPreviousSession(d, session.today, session.holidays);
+  if (bhav && bhav.close != null && bhav.close > 0 && isPrev(bhav.date)) {
     return { previousClose: bhav.close, previousHigh: bhav.high, previousLow: bhav.low, date: bhav.date, source: 'bhavcopy' };
   }
-  if (recorded.close != null && recorded.close > 0) {
+  if (recorded.close != null && recorded.close > 0 && isPrev(recorded.date)) {
     return { previousClose: recorded.close, previousHigh: recorded.high, previousLow: recorded.low, date: recorded.date, source: 'recorded' };
   }
   return { previousClose: null, previousHigh: null, previousLow: null, date: null, source: null };
