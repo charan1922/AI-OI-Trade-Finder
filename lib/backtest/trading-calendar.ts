@@ -165,6 +165,19 @@ export async function isVerifiedTradingDay(date: string): Promise<boolean> {
   }
 }
 
+/** Official NSE holiday dates (tentative rows excluded — they prove nothing).
+ * Empty on any error, which only makes "is this the previous session?" checks stricter. */
+export async function loadOfficialHolidayDates(): Promise<Set<string>> {
+  try {
+    const rows = await prisma.$queryRawUnsafe<{ date: string }[]>(
+      `SELECT date FROM market_holidays WHERE source != 'tentative-2027-unconfirmed'`
+    );
+    return new Set(rows.map((r) => String(r.date)));
+  } catch {
+    return new Set();
+  }
+}
+
 async function ensureHolidayTable(): Promise<void> {
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS market_holidays (
