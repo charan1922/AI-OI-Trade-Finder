@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { latestAtp, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
+import { barIndexAtMs, dayHighLow, emaSeries, latestAtp, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
 import { deriveSessionContext } from '../lib/signals/session-context';
 
 const t0 = Date.UTC(2026, 11, 23, 3, 45) / 1000; // 09:15 IST
@@ -16,4 +16,10 @@ assert.equal(staleInfo(bars, (t0 + 3600) * 1000).stale, true);
 assert.equal(staleInfo([], Date.now()).stale, true);
 const ctx = deriveSessionContext([0,1,2,3,4,5].map((i) => bar(i, 110 + i, 100 - i, 105, 1)));
 assert.equal(ctx.openRangeHigh, 115); assert.equal(ctx.openRangeLow, 95); assert.equal(ctx.openRangeComplete, true);
+
+const many = Array.from({length:25},(_,i)=>bar(i,101+i,99+i,100+i,10));
+assert.equal(emaSeries(many,9)[7], null); assert.ok(Math.abs(emaSeries(many,9)[8]!-104)<1e-9);
+assert.ok(emaSeries(many,21).at(-1)! > emaSeries(many,21)[20]!);
+assert.deepEqual(dayHighLow(bars), {high:112, low:100});
+assert.equal(barIndexAtMs(bars, t0*1000), 0); assert.equal(barIndexAtMs(bars, (t0+99999)*1000), 2);
 console.log('verify-live-chart: all pass');

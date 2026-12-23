@@ -481,3 +481,13 @@ export async function getPrevSessionClose(symbol: string, beforeDate: string, in
   );
   return rows.length ? toNum(rows[0].close) : null;
 }
+
+/** Previous recorded session high/low/close (S/R lines), or nulls. */
+export async function getPrevSessionLevels(symbol: string, beforeDate: string, instrument: FyersInstrument = 'EQ'): Promise<{ high: number | null; low: number | null; close: number | null }> {
+  await ensureFyersCandlesTable();
+  const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT MAX(date) AS d FROM fyers_candles WHERE symbol = ? AND instrument = ? AND date < ?`, symbol, instrument, beforeDate);
+  const d = rows[0]?.d ? String(rows[0].d) : null;
+  if (!d) return { high: null, low: null, close: null };
+  const agg = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT MAX(high) AS h, MIN(low) AS l FROM fyers_candles WHERE symbol = ? AND instrument = ? AND date = ? AND high > 0 AND low > 0`, symbol, instrument, d);
+  return { high: agg[0]?.h != null ? toNum(agg[0].h) : null, low: agg[0]?.l != null ? toNum(agg[0].l) : null, close: await getPrevSessionClose(symbol, beforeDate, instrument) };
+}

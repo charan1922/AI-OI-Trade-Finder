@@ -9,7 +9,7 @@ export default async function ChartPage({ searchParams }: { searchParams: Promis
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-2 p-3">
       <h1 className="text-base font-bold text-foreground">Live 5-min chart</h1>
-      <p className="text-xs text-muted-foreground">Recorded Fyers bars · VWAP · ORB 9:15–9:45 · prev close · stale warning. TradingView link is secondary and 15-min delayed.</p>
+      <p className="text-xs text-muted-foreground">Recorded Fyers bars · VWAP · EMA 9/21 · ORB · order blocks · prev-day S/R · stale warning. TradingView link is secondary and 15-min delayed.</p>
       <LiveChart initialSymbol={(symbol ?? 'RELIANCE').toUpperCase()} />
     </div>
   );
