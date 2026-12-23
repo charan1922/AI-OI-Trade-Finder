@@ -344,6 +344,7 @@ export function loadDay(date: string): DayData | null {
       priorDayHigh: pos(prev.eqHigh),
       priorDayLow: pos(prev.eqLow),
       priorDayClose: pos(prev.eqClose),
+      priorDayDate: typeof prev.date === 'string' ? prev.date : null,
       rangeSpread20dAvg: avg(
         rs.map((r) => {
           const c = Number(r.eqClose ?? 0);

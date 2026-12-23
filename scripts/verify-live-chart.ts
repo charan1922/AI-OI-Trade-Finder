@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { barIndexAtMs, dayHighLow, emaSeries, latestAtp, sanePrevLevels, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
+import { barIndexAtMs, choosePrevLevels, dayHighLow, emaSeries, latestAtp, sanePrevLevels, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
 import { deriveSessionContext } from '../lib/signals/session-context';
 
 const t0 = Date.UTC(2026, 11, 23, 3, 45) / 1000; // 09:15 IST
@@ -41,4 +41,15 @@ assert.deepEqual(sanePrevLevels([], { previousClose: 54735, previousHigh: null, 
   { previousClose: 54735, previousHigh: null, previousLow: null, unadjusted: false });
 assert.deepEqual(sanePrevLevels(ref, { previousClose: 0, previousHigh: Number.NaN, previousLow: null }),
   { previousClose: null, previousHigh: null, previousLow: null, unadjusted: false });
+// Prev-level source choice: bhavcopy (board basis) beats a stale recorded
+// session (DIXON 2026-12-23 chart prev 12895 vs board-implied ~12568).
+assert.deepEqual(
+  choosePrevLevels({ close: 12568, high: 12700, low: 12400, date: '2026-12-22' }, { close: 12895, high: 13000, low: 12700, date: '2026-12-19' }),
+  { previousClose: 12568, previousHigh: 12700, previousLow: 12400, date: '2026-12-22', source: 'bhavcopy' });
+assert.deepEqual(
+  choosePrevLevels(null, { close: 12895, high: 13000, low: 12700, date: '2026-12-19' }),
+  { previousClose: 12895, previousHigh: 13000, previousLow: 12700, date: '2026-12-19', source: 'recorded' });
+assert.deepEqual(
+  choosePrevLevels({ close: null, high: null, low: null, date: null }, { close: null, high: null, low: null, date: null }),
+  { previousClose: null, previousHigh: null, previousLow: null, date: null, source: null });
 console.log('verify-live-chart: all pass');

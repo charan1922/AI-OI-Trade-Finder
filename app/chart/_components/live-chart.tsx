@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { barIndexAtMs, dayHighLow, emaSeries, istTime, latestAtp, sanePrevLevels, staleInfo, vwapSeries, type ChartBar } from '@/app/live/_lib/chart-math';
 
 interface Sug { optionType: string; entry: number; stop: number | null; target: number | null; suggestedAt: string }
-interface Resp { success: boolean; instrument: string; date?: string; candles: ChartBar[]; previousClose: number | null; previousHigh?: number | null; previousLow?: number | null; suggestion?: Sug | null; sessionContext: { openRangeHigh: number | null; openRangeLow: number | null; openRangeComplete: boolean }; note?: string }
+interface Resp { success: boolean; instrument: string; date?: string; candles: ChartBar[]; previousClose: number | null; previousHigh?: number | null; previousLow?: number | null; previousSessionDate?: string | null; previousLevelsSource?: string | null; suggestion?: Sug | null; sessionContext: { openRangeHigh: number | null; openRangeLow: number | null; openRangeComplete: boolean }; note?: string }
 interface Ob { id: string; side: 'bullish' | 'bearish'; zoneLow: number; zoneHigh: number; originStartMs: number; state: string }
 interface Bos { kind: string; side: string; price: number; fromMs: number; toMs: number }
 interface ObResp { success: boolean; data?: { blocks: Ob[]; variantBlocks?: Ob[]; bos?: Bos[]; atrReady: boolean; label: string } }
@@ -94,7 +94,7 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); pick(input); }}>
         <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Search symbol e.g. RELIANCE" aria-label="Symbol search" className="min-w-44 flex-1 rounded bg-muted px-3 py-2 text-sm uppercase sm:flex-none" />
         <button className="rounded bg-foreground px-4 py-2 text-sm text-background">Load</button>
-        <span className="text-sm font-semibold">{symbol} {last ? last.close.toFixed(2) : ''} {pct != null && <span className={pct >= 0 ? 'text-green-500' : 'text-red-500'}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span>}{prev.unadjusted && <span className="ml-1 text-xs font-normal text-amber-500">prev day unadjusted — extreme levels/% hidden</span>}</span>
+        <span className="text-sm font-semibold">{symbol} {last ? last.close.toFixed(2) : ''} {pct != null && <span className={pct >= 0 ? 'text-green-500' : 'text-red-500'}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span>}{prev.unadjusted && <span className="ml-1 text-xs font-normal text-amber-500">prev day unadjusted — extreme levels/% hidden</span>}{data?.previousSessionDate && <span className="ml-1 text-xs font-normal text-muted-foreground">prev {data.previousSessionDate}{data.previousLevelsSource === 'recorded' ? ' (recorded bars)' : ''}</span>}</span>
         <span className="text-xs text-muted-foreground">5-min · {data?.instrument ?? '—'}{data?.instrument === 'FUT' ? ' (EQ missing, FUT fallback)' : ''}</span>
         <a className="text-xs underline" target="_blank" rel="noreferrer" href={`https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(symbol)}&interval=5`}>TradingView (15-min delayed)</a>
       </form>

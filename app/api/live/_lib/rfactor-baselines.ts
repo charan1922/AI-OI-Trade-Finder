@@ -22,6 +22,8 @@ export interface RFactorBaseline {
   priorDayHigh: number | null;
   priorDayLow: number | null;
   priorDayClose: number | null;
+  /** Session date (YYYY-MM-DD) of that prior-day row, so callers can label it. */
+  priorDayDate: string | null;
   /** 20-day average of (eqHigh−eqLow)/eqClose — the range-expansion baseline. */
   rangeSpread20dAvg: number | null;
   /** Multi-day extremes (5/20 sessions) — the TF breakout detector's base levels. */
@@ -113,6 +115,7 @@ export async function loadRFactorBaselines(symbols: string[], beforeDate?: strin
         priorDayHigh: pos(prev?.eqHigh),
         priorDayLow: pos(prev?.eqLow),
         priorDayClose: pos(prev?.eqClose),
+        priorDayDate: prev?.date ?? null,
         rangeSpread20dAvg: avg(rangeRatios),
         high5d: extreme(highs, 5, 'max'),
         low5d: extreme(lows, 5, 'min'),
