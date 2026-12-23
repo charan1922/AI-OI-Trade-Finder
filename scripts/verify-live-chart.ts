@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { barIndexAtMs, dayHighLow, emaSeries, latestAtp, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
+import { barIndexAtMs, dayHighLow, emaSeries, latestAtp, sanePrevLevels, staleInfo, vwapSeries } from '../app/live/_lib/chart-math';
 import { deriveSessionContext } from '../lib/signals/session-context';
 
 const t0 = Date.UTC(2026, 11, 23, 3, 45) / 1000; // 09:15 IST
@@ -22,4 +22,23 @@ assert.equal(emaSeries(many,9)[7], null); assert.ok(Math.abs(emaSeries(many,9)[8
 assert.ok(emaSeries(many,21).at(-1)! > emaSeries(many,21)[20]!);
 assert.deepEqual(dayHighLow(bars), {high:112, low:100});
 assert.equal(barIndexAtMs(bars, t0*1000), 0); assert.equal(barIndexAtMs(bars, (t0+99999)*1000), 2);
+// Prev-level sanity guard: BOSCHLTD 2026-12-23 unadjusted split levels.
+const bosch = [bar(0, 2950, 2765, 2910, 100)];
+assert.deepEqual(sanePrevLevels(bosch, { previousClose: 54735, previousHigh: 57540, previousLow: 54735 }),
+  { previousClose: null, previousHigh: null, previousLow: null, unadjusted: true }, 'unadjusted prev levels hidden');
+// Normal levels pass through (CAMS same day).
+assert.deepEqual(sanePrevLevels([bar(0, 749.5, 719, 741, 100)], { previousClose: 720.3, previousHigh: 743, previousLow: 717.8 }),
+  { previousClose: 720.3, previousHigh: 743, previousLow: 717.8, unadjusted: false }, 'sane prev levels kept');
+// Boundaries: exactly 3x / 1/3 kept, beyond hidden; per-level, sane close survives.
+const ref = [bar(0, 110, 90, 100, 100)];
+assert.equal(sanePrevLevels(ref, { previousClose: 300, previousHigh: 301, previousLow: 100 / 3 }).previousClose, 300);
+assert.equal(sanePrevLevels(ref, { previousClose: 300, previousHigh: 301, previousLow: 100 / 3 }).previousHigh, null);
+assert.equal(sanePrevLevels(ref, { previousClose: 100, previousHigh: 1000, previousLow: 30 }).previousClose, 100);
+assert.equal(sanePrevLevels(ref, { previousClose: 100, previousHigh: 1000, previousLow: 30 }).previousLow, null);
+assert.equal(sanePrevLevels(ref, { previousClose: 100, previousHigh: 1000, previousLow: 30 }).unadjusted, true);
+// No bars / invalid values: no reference, invalid -> null, no false flag.
+assert.deepEqual(sanePrevLevels([], { previousClose: 54735, previousHigh: null, previousLow: null }),
+  { previousClose: 54735, previousHigh: null, previousLow: null, unadjusted: false });
+assert.deepEqual(sanePrevLevels(ref, { previousClose: 0, previousHigh: Number.NaN, previousLow: null }),
+  { previousClose: null, previousHigh: null, previousLow: null, unadjusted: false });
 console.log('verify-live-chart: all pass');

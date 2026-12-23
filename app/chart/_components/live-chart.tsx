@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { barIndexAtMs, dayHighLow, emaSeries, istTime, latestAtp, staleInfo, vwapSeries, type ChartBar } from '@/app/live/_lib/chart-math';
+import { barIndexAtMs, dayHighLow, emaSeries, istTime, latestAtp, sanePrevLevels, staleInfo, vwapSeries, type ChartBar } from '@/app/live/_lib/chart-math';
 
 interface Sug { optionType: string; entry: number; stop: number | null; target: number | null; suggestedAt: string }
 interface Resp { success: boolean; instrument: string; date?: string; candles: ChartBar[]; previousClose: number | null; previousHigh?: number | null; previousLow?: number | null; suggestion?: Sug | null; sessionContext: { openRangeHigh: number | null; openRangeLow: number | null; openRangeComplete: boolean }; note?: string }
@@ -62,11 +62,12 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
   const ema21 = useMemo(() => emaSeries(bars, 21), [bars]);
   const stale = staleInfo(bars, now); const atp = latestAtp(bars); const dhl = dayHighLow(bars);
   const blocks = [...(ob?.data?.blocks ?? []), ...(ob?.data?.variantBlocks ?? [])].filter((b) => b.state !== 'invalidated' && b.state !== 'expired');
-  const last = bars.at(-1); const pct = last && data?.previousClose ? ((last.close - data.previousClose) / data.previousClose) * 100 : null;
+  const prev = sanePrevLevels(bars, { previousClose: data?.previousClose ?? null, previousHigh: data?.previousHigh ?? null, previousLow: data?.previousLow ?? null });
+  const last = bars.at(-1); const pct = last && prev.previousClose ? ((last.close - prev.previousClose) / prev.previousClose) * 100 : null;
 
   const W = 960, H = 440, VH = 64, padL = 8, padR = 64, padT = 10, axisH = 18;
   const plotH = H - VH - axisH - padT;
-  const levels = [data?.previousClose, on['Prev day'] ? data?.previousHigh : null, on['Prev day'] ? data?.previousLow : null,
+  const levels = [prev.previousClose, on['Prev day'] ? prev.previousHigh : null, on['Prev day'] ? prev.previousLow : null,
     on.ORB ? data?.sessionContext.openRangeHigh : null, on.ORB ? data?.sessionContext.openRangeLow : null,
     on['Day H/L'] ? dhl.high : null, on['Day H/L'] ? dhl.low : null,
     on.Suggestion ? data?.suggestion?.entry : null, on.Suggestion ? data?.suggestion?.stop : null, on.Suggestion ? data?.suggestion?.target : null,
@@ -93,7 +94,7 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); pick(input); }}>
         <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Search symbol e.g. RELIANCE" aria-label="Symbol search" className="min-w-44 flex-1 rounded bg-muted px-3 py-2 text-sm uppercase sm:flex-none" />
         <button className="rounded bg-foreground px-4 py-2 text-sm text-background">Load</button>
-        <span className="text-sm font-semibold">{symbol} {last ? last.close.toFixed(2) : ''} {pct != null && <span className={pct >= 0 ? 'text-green-500' : 'text-red-500'}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span>}</span>
+        <span className="text-sm font-semibold">{symbol} {last ? last.close.toFixed(2) : ''} {pct != null && <span className={pct >= 0 ? 'text-green-500' : 'text-red-500'}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span>}{prev.unadjusted && <span className="ml-1 text-xs font-normal text-amber-500">prev day unadjusted — extreme levels/% hidden</span>}</span>
         <span className="text-xs text-muted-foreground">5-min · {data?.instrument ?? '—'}{data?.instrument === 'FUT' ? ' (EQ missing, FUT fallback)' : ''}</span>
         <a className="text-xs underline" target="_blank" rel="noreferrer" href={`https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(symbol)}&interval=5`}>TradingView (15-min delayed)</a>
       </form>
@@ -119,9 +120,9 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
               <text x={padL + step * i0 + 3} y={y(b.zoneHigh) - 3} fontSize="10" fill={bull ? '#16a34a' : '#dc2626'}>{bull ? 'Bull OB' : 'Bear OB'} {b.state === 'retested' ? '(retested)' : ''}</text></g>); })}
             {on['Order blocks'] && (ob?.data?.bos ?? []).map((b, i) => <g key={i}><line x1={x(barIndexAtMs(bars, b.fromMs))} x2={x(barIndexAtMs(bars, b.toMs))} y1={y(b.price)} y2={y(b.price)} stroke={b.side === 'bullish' ? '#16a34a' : '#dc2626'} strokeWidth="1.4" />
               <text x={x(barIndexAtMs(bars, b.toMs))} y={y(b.price) - 3} fontSize="9" fill={b.side === 'bullish' ? '#16a34a' : '#dc2626'}>{b.kind}</text></g>)}
-            {hline(data?.previousClose, '#888', 'Prev close')}
-            {on['Prev day'] && hline(data?.previousHigh, '#0ea5e9', 'Prev high')}
-            {on['Prev day'] && hline(data?.previousLow, '#0ea5e9', 'Prev low')}
+            {hline(prev.previousClose, '#888', 'Prev close')}
+            {on['Prev day'] && hline(prev.previousHigh, '#0ea5e9', 'Prev high')}
+            {on['Prev day'] && hline(prev.previousLow, '#0ea5e9', 'Prev low')}
             {on.ORB && hline(data?.sessionContext.openRangeHigh, '#f59e0b', 'ORB high')}
             {on.ORB && hline(data?.sessionContext.openRangeLow, '#f59e0b', 'ORB low')}
             {on['Day H/L'] && hline(dhl.high, '#a3a3a3', 'Day high', '2 3')}
@@ -136,7 +137,7 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
               </g>); })}
             {on.VWAP && <path d={line(vw)} fill="none" stroke="#7c3aed" strokeWidth="1.6" />}
             {on.EMA && <><path d={line(ema9)} fill="none" stroke="#2563eb" strokeWidth="1.2" /><path d={line(ema21)} fill="none" stroke="#ea580c" strokeWidth="1.2" /></>}
-            {last && hline(last.close, last.close >= (data?.previousClose ?? last.close) ? '#16a34a' : '#dc2626', 'Last', '1 0')}
+            {last && hline(last.close, last.close >= (prev.previousClose ?? last.close) ? '#16a34a' : '#dc2626', 'Last', '1 0')}
             {hover != null && hb && <g><line x1={x(hover)} x2={x(hover)} y1={padT} y2={H - axisH} stroke="#888" strokeDasharray="3 3" /><circle cx={x(hover)} cy={y(hb.close)} r="3.5" fill="none" stroke="#888" /></g>}
           </svg>
           <p className="text-[11px] leading-relaxed text-muted-foreground">Purple VWAP · blue EMA9 · orange EMA21 · amber ORB 9:15–9:45 · shaded zones = order blocks (existing OB engine, EQ bars) with BOS/CHoCH · sky = prev-day high/low S/R · grey dotted = day high/low. Source: recorded Fyers bars, refresh 60s. Not TradingView.</p>
