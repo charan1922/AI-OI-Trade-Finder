@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { todayIST } from '@/lib/market-data';
-import { getFyersCandles, type StoredFyersBar } from '@/lib/fyers/candle-store';
+import { getFyersCandles, getPrevSessionClose, type StoredFyersBar } from '@/lib/fyers/candle-store';
 import { addToUniverse } from '@/lib/fyers/symbols';
 import { deriveSessionContext } from '@/lib/signals/session-context';
 
@@ -47,6 +47,7 @@ export async function GET(req: Request) {
       count: candles.length,
       candles,
       sessionContext: deriveSessionContext(candles),
+      previousClose: await getPrevSessionClose(symbol, date, instParam).catch(() => null),
       ...(candles.length === 0 && {
         note: 'No bars yet — symbol enrolled in the Fyers download universe; series backfills within one 5-min cycle.',
       }),

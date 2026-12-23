@@ -263,6 +263,8 @@ const toNum = (v: unknown): number => Number(v ?? 0);
 
 export interface StoredFyersBar extends FyersBar {
   oi: number;
+  /** Depth ATP (day VWAP of future) when sampled; null otherwise. */
+  atp?: number | null;
 }
 
 /** One symbol's series for `date`, ascending by time. */
@@ -273,7 +275,7 @@ export async function getFyersCandles(
 ): Promise<StoredFyersBar[]> {
   await ensureFyersCandlesTable();
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT bucketTs, open, high, low, close, volume, oi
+    `SELECT bucketTs, open, high, low, close, volume, oi, atp
        FROM fyers_candles WHERE symbol = ? AND instrument = ? AND date = ? ORDER BY bucketTs ASC`,
     symbol,
     instrument,
@@ -287,6 +289,7 @@ export async function getFyersCandles(
     close: toNum(r.close),
     volume: toNum(r.volume),
     oi: toNum(r.oi),
+    atp: r.atp == null ? null : toNum(r.atp),
   }));
 }
 
@@ -467,4 +470,14 @@ export async function getRecordedSymbols(date: string): Promise<string[]> {
     date
   );
   return rows.map((r) => String(r.symbol ?? '')).filter(Boolean);
+}
+
+/** Previous recorded session close for a symbol (chart prev-close line), or null. */
+export async function getPrevSessionClose(symbol: string, beforeDate: string, instrument: FyersInstrument = 'EQ'): Promise<number | null> {
+  await ensureFyersCandlesTable();
+  const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
+    `SELECT close FROM fyers_candles WHERE symbol = ? AND instrument = ? AND date < ? AND close > 0 ORDER BY date DESC, bucketTs DESC LIMIT 1`,
+    symbol, instrument, beforeDate
+  );
+  return rows.length ? toNum(rows[0].close) : null;
 }
