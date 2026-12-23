@@ -38,6 +38,25 @@ export function dayHighLow(bars: ChartBar[]): { high: number | null; low: number
   if (!bars.length) return { high: null, low: null };
   return { high: Math.max(...bars.map((b) => b.high)), low: Math.min(...bars.map((b) => b.low)) };
 }
+export interface PrevLevels { previousClose: number | null; previousHigh: number | null; previousLow: number | null }
+/** Sanity-guard prev-session levels against today's bars. A split/bonus can
+ * leave prev close/high/low unadjusted (BOSCHLTD 2026-12-23: prev 54735 vs
+ * today ~2910), which squashes the y-axis and fakes a -94% header. Any level
+ * more than 3x or less than 1/3 of the last close is hidden (null) and
+ * flagged unadjusted; sane levels pass through untouched. No bars = no
+ * reference to judge against, levels pass through (chart renders empty). */
+export function sanePrevLevels(bars: ChartBar[], prev: PrevLevels): PrevLevels & { unadjusted: boolean } {
+  const ref = bars.at(-1)?.close;
+  if (!ref || !(ref > 0)) return { ...prev, unadjusted: false };
+  let unadjusted = false;
+  const guard = (v: number | null | undefined): number | null => {
+    if (v == null || !(v > 0) || !Number.isFinite(v)) return null;
+    const ratio = v / ref;
+    if (ratio > 3 || ratio < 1 / 3) { unadjusted = true; return null; }
+    return v;
+  };
+  return { previousClose: guard(prev.previousClose), previousHigh: guard(prev.previousHigh), previousLow: guard(prev.previousLow), unadjusted };
+}
 /** Index of bar containing/containing-after epoch ms, clamped to chart range. */
 export function barIndexAtMs(bars: ChartBar[], ms: number): number {
   if (!bars.length) return 0;
