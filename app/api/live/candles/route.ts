@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { todayIST } from '@/lib/market-data';
-import { getFyersCandles, type StoredFyersBar } from '@/lib/fyers/candle-store';
+import { getFyersCandles, getPrevSessionLevels, type StoredFyersBar } from '@/lib/fyers/candle-store';
+import { getSuggestions } from '@/lib/trade-suggest/store';
 import { addToUniverse } from '@/lib/fyers/symbols';
 import { deriveSessionContext } from '@/lib/signals/session-context';
 
@@ -47,6 +48,10 @@ export async function GET(req: Request) {
       count: candles.length,
       candles,
       sessionContext: deriveSessionContext(candles),
+      ...(await (async () => { const lv = await getPrevSessionLevels(symbol, date, instParam).catch(() => ({ high: null, low: null, close: null }));
+        const sug = instParam === 'EQ' ? (await getSuggestions(date).catch(() => [])).filter((x) => x.symbol === symbol).at(-1) : undefined;
+        return { previousClose: lv.close, previousHigh: lv.high, previousLow: lv.low,
+          suggestion: sug ? { optionType: sug.optionType, entry: sug.spotAtSuggest, stop: sug.slSpot, target: sug.targetSpot, suggestedAt: sug.suggestedAt } : null }; })()),
       ...(candles.length === 0 && {
         note: 'No bars yet — symbol enrolled in the Fyers download universe; series backfills within one 5-min cycle.',
       }),
