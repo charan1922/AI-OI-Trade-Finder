@@ -41,6 +41,6 @@ export function dayHighLow(bars: ChartBar[]): { high: number | null; low: number
 /** Index of bar containing/containing-after epoch ms, clamped to chart range. */
 export function barIndexAtMs(bars: ChartBar[], ms: number): number {
   if (!bars.length) return 0;
-  const sec = ms / 1000; let idx = bars.findIndex((b) => b.bucketTs + 300 > sec);
+  const sec = ms / 1000; const idx = bars.findIndex((b) => b.bucketTs + 300 > sec);
   return idx === -1 ? bars.length - 1 : idx;
 }

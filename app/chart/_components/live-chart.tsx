@@ -22,36 +22,45 @@ export function LiveChart({ initialSymbol }: { initialSymbol: string }) {
   const [recent, setRecent] = useState<string[]>([]);
   const [climbers, setClimbers] = useState<string[]>([]);
   const [on, setOn] = useState<Record<Toggle, boolean>>({ VWAP: true, EMA: true, ORB: true, 'Order blocks': true, 'Prev day': true, 'Day H/L': true, Suggestion: true });
+  const [now, setNow] = useState(0);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  useEffect(() => { try { setRecent(JSON.parse(localStorage.getItem('chart-recent') ?? '[]')); } catch { /* ignore */ }
+  useEffect(() => {
+    // Deferred a tick per the repo's set-state-in-effect pattern (login page).
+    const kick = setTimeout(() => { try { setRecent(JSON.parse(localStorage.getItem('chart-recent') ?? '[]')); } catch { /* ignore */ } }, 0);
     fetch('/api/tf/race', { cache: 'no-store' }).then((r) => r.json()).then((j) => {
       const rows = j?.board ?? j?.climbed ?? [];
       if (Array.isArray(rows)) setClimbers(rows.map((r: { symbol?: string }) => r.symbol).filter(Boolean).slice(0, 8) as string[]);
     }).catch(() => {});
+    return () => clearTimeout(kick);
   }, []);
 
-  const pick = useCallback((sym: string) => { const s = sym.trim().toUpperCase(); if (!s) return; setSymbol(s); setInput(s); setHover(null);
+  const pick = useCallback((sym: string) => { const s = sym.trim().toUpperCase(); if (!s) return; setSymbol(s); setInput(s); setHover(null); setLoading(true);
     setRecent((prev) => { const next = [s, ...prev.filter((x) => x !== s)].slice(0, 6); try { localStorage.setItem('chart-recent', JSON.stringify(next)); } catch { /* ignore */ } return next; });
     window.history.replaceState(null, '', `/chart?symbol=${encodeURIComponent(s)}`); }, []);
 
   const load = useCallback(async (sym: string) => {
-    setErr(null);
     try {
       let r = await fetch(`/api/live/candles?symbol=${encodeURIComponent(sym)}&instrument=EQ`, { cache: 'no-store' }).then((x) => x.json()) as Resp;
       if (!r.candles?.length) { const f = await fetch(`/api/live/candles?symbol=${encodeURIComponent(sym)}&instrument=FUT`, { cache: 'no-store' }).then((x) => x.json()) as Resp; if (f.candles?.length) r = f; }
-      setData(r);
+      setData(r); setErr(null);
       const date = r.date ?? new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       setOb(await fetch(`/api/order-blocks?symbol=${encodeURIComponent(sym)}&date=${date}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null));
-    } catch (e) { setErr((e as Error).message); } finally { setLoading(false); }
+    } catch (e) { setErr((e as Error).message); } finally { setLoading(false); setNow(Date.now()); }
   }, []);
-  useEffect(() => { setLoading(true); void load(symbol); const id = setInterval(() => void load(symbol), 60000); return () => clearInterval(id); }, [symbol, load]);
+  useEffect(() => {
+    // Deferred a tick per the repo's set-state-in-effect pattern (login page):
+    // load() settles state in finally, which the rule traces into the effect.
+    const kick = setTimeout(() => void load(symbol), 0);
+    const id = setInterval(() => void load(symbol), 60000);
+    return () => { clearTimeout(kick); clearInterval(id); };
+  }, [symbol, load]);
 
   const bars = useMemo(() => data?.candles ?? [], [data]);
   const vw = useMemo(() => vwapSeries(bars), [bars]);
   const ema9 = useMemo(() => emaSeries(bars, 9), [bars]);
   const ema21 = useMemo(() => emaSeries(bars, 21), [bars]);
-  const stale = staleInfo(bars, Date.now()); const atp = latestAtp(bars); const dhl = dayHighLow(bars);
+  const stale = staleInfo(bars, now); const atp = latestAtp(bars); const dhl = dayHighLow(bars);
   const blocks = [...(ob?.data?.blocks ?? []), ...(ob?.data?.variantBlocks ?? [])].filter((b) => b.state !== 'invalidated' && b.state !== 'expired');
   const last = bars.at(-1); const pct = last && data?.previousClose ? ((last.close - data.previousClose) / data.previousClose) * 100 : null;
 
