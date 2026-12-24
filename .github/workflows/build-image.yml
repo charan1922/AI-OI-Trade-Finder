@@ -159,6 +159,9 @@ jobs:
       # gaps explained, illiquid reasons, no fake ₹0 Cr, stale-heatmap label.
       - run: pnpm exec tsx scripts/verify-live-display.ts
       - run: pnpm exec tsx scripts/verify-live-chart.ts
+      # Lot rules (pure): lots under ₹18,000 are never bought (next month or skip),
+      # and 2 lots only when they fit every limit — any missing input means 1.
+      - run: pnpm exec tsx scripts/verify-lot-sizing.ts
       # DB-free contract for AI context/tool selection: management passes see
       # only held-symbol signals and one authoritative held plan; commentary
       # cards match that context; global blockers suppress entry tools; MiMo

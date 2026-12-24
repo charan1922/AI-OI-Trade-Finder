@@ -109,13 +109,14 @@ export const alerts = {
     optionType: string,
     strike: number,
     premium: number | null,
-    reason: string
+    reason: string,
+    lots: number
   ) => {
     const html = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const premiumStr = premium != null ? ` @ ₹${premium}` : '';
     const text =
       `⏳ <b>APPROVAL NEEDED</b> #${tradeId}\n\n` +
-      `<b>${html(symbol)}</b> ${html(optionType)} ${strike}${premiumStr}\n` +
+      `<b>${html(symbol)}</b> ${html(optionType)} ${strike}${premiumStr} · ${lots} lot${lots === 1 ? '' : 's'}\n` +
       `Reason: ${html(reason.slice(0, 200))}\n\n` +
       `⏰ Expires in a few minutes — tap a button below:`;
     const options: SendMessageOptions = {

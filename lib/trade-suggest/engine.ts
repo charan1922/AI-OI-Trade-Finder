@@ -52,6 +52,7 @@ import {
   WINDOW_END_MIN,
   WINDOW_START_MIN,
 } from '@/lib/trade-suggest/config';
+import { ORDER_ENTRY_MAX_SPREAD_PCT } from '@/lib/auto-trade/config';
 import { getAutoTradeSettings } from '@/lib/auto-trade/settings';
 import { getOpenTrades } from '@/lib/auto-trade/store';
 import { getNumberSetting } from '@/lib/config/feature-toggles';
@@ -101,6 +102,7 @@ import {
   type TfSymbolContext,
 } from '@/lib/tf-live/selector';
 import { applyChartStopRisk, attachPremiums, type PremiumPolicy } from '@/lib/trade-suggest/premiums';
+import { isLotTooCheap, nextMonthVerdict } from '@/lib/trade-suggest/min-lot-cost';
 import { buildSpotPlan, computeCompositeScore } from '@/lib/trade-suggest/scoring';
 import { getSuggestions, upsertSuggestions } from '@/lib/trade-suggest/store';
 import type {
@@ -241,9 +243,10 @@ async function resolveAtmOption(
   symbol: string,
   spot: number,
   side: 'CE' | 'PE',
-  tradeDate: string
+  tradeDate: string,
+  afterExpiry?: string
 ): Promise<StockOptionResolution> {
-  return resolveStockOptionFromMaster(prisma, { symbol, spot, side, tradeDate });
+  return resolveStockOptionFromMaster(prisma, { symbol, spot, side, tradeDate, afterExpiry });
 }
 
 // ─── The run ─────────────────────────────────────────────────────────────────
@@ -813,6 +816,7 @@ export async function runTradeSuggest(
   // showed from what the guard enforced (PR#18 review). Best-effort — a settings
   // read must never break a scan, and getAutoTradeSettings already fails safe.
   let premiumPolicy: PremiumPolicy | undefined;
+  let maxOptionSpreadPct = ORDER_ENTRY_MAX_SPREAD_PCT;
   try {
     const at = await getAutoTradeSettings();
     premiumPolicy = {
@@ -820,6 +824,7 @@ export async function runTradeSuggest(
       maxRiskPerLot: at.maxRiskPerLotRupees,
       squareOffMin: at.squareOffMin,
     };
+    maxOptionSpreadPct = at.maxSpreadPct;
   } catch {
     premiumPolicy = undefined; // fall back to the coded defaults inside attachPremiums
   }
@@ -829,6 +834,34 @@ export async function runTradeSuggest(
       .filter((option): option is OptionPlan => option !== null),
     premiumPolicy
   );
+
+  // One lot under MIN_LOT_COST_RUPEES → use the next month when its live book is tradeable, else skip.
+  const nextMonth = new Map<string, StockOptionResolution>();
+  for (const s of shortlist) {
+    const near = optionResolutionBySymbol.get(s.row.symbol)?.plan;
+    if (!near || !isLotTooCheap(near)) continue;
+    const side: 'CE' | 'PE' = s.direction === 'bullish' ? 'CE' : 'PE';
+    nextMonth.set(s.row.symbol, await resolveAtmOption(s.row.symbol, s.row.ltp ?? 0, side, date, near.expiryDate));
+  }
+  await attachPremiums(
+    [...nextMonth.values()].map((r) => r.plan).filter((option): option is OptionPlan => option !== null),
+    premiumPolicy
+  );
+  const lotTooCheap = new Set<string>();
+  for (const [symbol, next] of nextMonth) {
+    const near = optionResolutionBySymbol.get(symbol)?.plan;
+    const verdict = nextMonthVerdict(next.plan, maxOptionSpreadPct);
+    const nearText = `${symbol} ${near?.expiryDate} lot ₹${Math.round(near?.premium?.perLotCost ?? 0).toLocaleString('en-IN')}`;
+    if (verdict.ok) {
+      optionResolutionBySymbol.set(symbol, next);
+      gated.cheapLotNextMonth = (gated.cheapLotNextMonth ?? 0) + 1;
+      console.log(`${TAG} ${nearText} is too cheap — using ${next.plan?.expiryDate}`);
+    } else {
+      lotTooCheap.add(symbol);
+      gated.lotTooCheap = (gated.lotTooCheap ?? 0) + 1;
+      console.log(`${TAG} ${nearText} is too cheap and next month is not usable (${verdict.reason}) — skipped`);
+    }
+  }
 
   const picks: TradeSuggestion[] = [];
   let skippedUnaffordable = 0;
@@ -852,6 +885,7 @@ export async function runTradeSuggest(
       gated.noPremium = (gated.noPremium ?? 0) + 1;
       continue;
     }
+    if (lotTooCheap.has(r.symbol)) continue; // counted and logged above
     if (option.premium.perLotCost > capitalBudget) {
       skippedUnaffordable++;
       console.log(

@@ -18,7 +18,7 @@ import {
   aggregateProtection,
   parseProtectBlob,
 } from '@/lib/trade-suggest/profit-protect';
-import type { StoredSuggestion, TradeSuggestion } from '@/lib/trade-suggest/types';
+import { parseOptionRollReason, type StoredSuggestion, type TradeSuggestion } from '@/lib/trade-suggest/types';
 
 let tableReady = false;
 
@@ -173,7 +173,7 @@ function rowToStored(r: Record<string, unknown>): StoredSuggestion {
     optSecurityId: String(r.optSecurityId ?? ''),
     nearestListedExpiry: r.nearestListedExpiry == null ? null : String(r.nearestListedExpiry),
     expiryRolled: r.expiryRolled == null ? null : Number(r.expiryRolled) === 1,
-    expiryRollReason: r.expiryRollReason === 'EXPIRY_WEEK' ? 'EXPIRY_WEEK' : null,
+    expiryRollReason: parseOptionRollReason(r.expiryRollReason),
     expiryCalendarDte: toNumOrNull(r.expiryCalendarDte),
     masterSyncDate: r.masterSyncDate == null ? null : String(r.masterSyncDate),
     sector: String(r.sector ?? ''),
@@ -316,7 +316,7 @@ export interface SuggestStats {
   /** Separate expectancy for ordinary near-month entries vs contracts selected
    * by the expiry-week rollover. Legacy rows remain visibly unclassified. */
   byExpiryBucket: {
-    bucket: 'near-month' | 'expiry-week-roll' | 'legacy-unclassified';
+    bucket: 'near-month' | 'expiry-week-roll' | 'cheap-lot-next-month' | 'legacy-unclassified';
     suggestions: number;
     honestReviewed: number;
     hits: number;
@@ -334,7 +334,7 @@ export async function getStats(days = 30): Promise<SuggestStats> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT optionType, score, rank, maxUpPct, maxDownPct, closePct, spotOutcome, spotOutcomeR,
-            expiryRolled, expiryCalendarDte, outcomeAt
+            expiryRolled, expiryRollReason, expiryCalendarDte, outcomeAt
        FROM trade_suggestions WHERE date >= ?`,
     since,
   );
@@ -383,7 +383,9 @@ export async function getStats(days = 30): Promise<SuggestStats> {
     row.expiryRolled == null
       ? 'legacy-unclassified'
       : Number(row.expiryRolled) === 1
-        ? 'expiry-week-roll'
+        ? parseOptionRollReason(row.expiryRollReason) === 'LOT_TOO_CHEAP'
+          ? 'cheap-lot-next-month'
+          : 'expiry-week-roll'
         : 'near-month';
   const byExpiry = new Map<
     ExpiryBucket,

@@ -35,6 +35,7 @@ import { fetchLiveSpot, fetchOptionQuote, fetchOptionQuotes, latestSpot, type Op
 import { backstopStopPct } from '../risk/option-model';
 import { measureEntryStretch } from '@/lib/tf-live/context';
 import { loadMarketSideways } from '@/lib/tf-live/market-sideways-data';
+import { chooseEntryLots } from '../sizing';
 import { checkEntryGates, checkStopMove, openStopRiskRupees, type EntryGateInput } from '../risk/gates';
 import { getRiskLatch } from '../risk/latch';
 import { getAutoTradeSettings } from '../settings';
@@ -264,7 +265,7 @@ export async function buildOpenPositionsContext(
 async function buildGateInput(
   rt: ToolRuntime,
   pick: TradeSuggestion
-): Promise<{ input: EntryGateInput; freshPremium: number | null }> {
+): Promise<{ input: EntryGateInput; freshPremium: number | null; sizing: string }> {
   const scanPremium = pick.option?.premium?.ltp ?? null;
   const [state, fresh, liveSpot, tradedToday, entryCutoffMin, latch, sessionVerified, blockStaleAutoEntry] =
     await Promise.all([
@@ -305,6 +306,18 @@ async function buildGateInput(
   // the spread into the drift. Falls back to the mark only when no ask is quoted
   // — in which case the risk ceiling below fails the entry closed anyway.
   const entryCostBasis = askPrice ?? freshPremium;
+  const perLotCost = entryCostBasis != null && lotSize > 0 ? Math.round(entryCostBasis * lotSize * 100) / 100 : null;
+  const sizing = chooseEntryLots({
+    perLotCost,
+    lotSize: lotSize > 0 ? lotSize : null,
+    askQty: fresh?.askQty ?? null,
+    deployedRupees: state.deployedRupees,
+    maxCapitalRupees: rt.settings.maxCapitalRupees,
+    openLots: state.openLots,
+    maxOpenLots: rt.settings.maxOpenLots,
+    dailyRealizedPnl: state.dailyRealizedPnlRupees,
+    brokerFundsAvailable: state.brokerFundsAvailable,
+  });
   return {
     input: {
       settings: rt.settings,
@@ -322,8 +335,8 @@ async function buildGateInput(
       dailyRealizedPnl: state.dailyRealizedPnlRupees,
       openStopRiskRupees: openStopRiskRupees(await getOpenTrades()),
       symbolTradedToday: tradedToday,
-      lots: 1,
-      perLotCost: entryCostBasis != null && lotSize > 0 ? Math.round(entryCostBasis * lotSize * 100) / 100 : null,
+      lots: sizing.lots,
+      perLotCost,
       lotSize: lotSize > 0 ? lotSize : null,
       // Risk is priced off the ASK — a market BUY lifts the offer, so that is
       // the entry price we actually pay (PR#18 review).
@@ -348,6 +361,7 @@ async function buildGateInput(
       entryKind: optType != null ? entryProvenanceForPick(pick, optType).entryKind : null,
     },
     freshPremium,
+    sizing: sizing.reason,
   };
 }
 
@@ -508,18 +522,18 @@ export async function executeAutoTradeTool(
           },
         };
       }
-      const { input } = await buildGateInput(rt, pick);
+      const { input, sizing } = await buildGateInput(rt, pick);
       const verdict = checkEntryGates(input);
       // AT-006: an ALLOW arms placement for THIS symbol for a short window —
       // place_entry_order refuses without it (and re-runs every gate anyway).
       if (verdict.allow) rt.pass.checkedAllowAt.set(symbol, Date.now());
       return {
-        result: verdict,
+        result: { ...verdict, lots: input.lots, sizing },
         trace: {
           name,
           args,
           ok: verdict.allow,
-          summary: `${symbol}: ${verdict.allow ? 'ALLOW' : `REJECT (${verdict.reasons.length} gate(s))`}`,
+          summary: `${symbol}: ${verdict.allow ? `ALLOW ${input.lots} lot(s)` : `REJECT (${verdict.reasons.length} gate(s))`}`,
         },
       };
     }
@@ -600,7 +614,7 @@ export async function executeAutoTradeTool(
           },
         };
       }
-      const { input, freshPremium } = await buildGateInput(rt, pick);
+      const { input, freshPremium, sizing } = await buildGateInput(rt, pick);
       const verdict = checkEntryGates(input);
       if (!verdict.allow) {
         return {
@@ -614,7 +628,8 @@ export async function executeAutoTradeTool(
         };
       }
       const entryPremium = freshPremium ?? pick.option.premium.ltp;
-      const lots = 1;
+      // The exact size the gate just approved.
+      const lots = input.lots;
       // The premium stop is a BACKSTOP behind the chart stop: never tighter than
       // the operator's optionStopPct, otherwise 1.5× the drop modelled at the
       // chart stop, so it does not fire before the chart stop does. The gate
@@ -715,12 +730,15 @@ export async function executeAutoTradeTool(
           pick.option.optionType,
           pick.option.strike,
           entryPremium,
-          reason
+          reason,
+          lots
         );
         const result = {
           placed: false,
           queued: true,
           tradeId,
+          lots,
+          sizing,
           message: `queued for human approval (expires in ${rt.settings.approvalTtlMin} min) — do not place again`,
         };
         return {
@@ -752,6 +770,8 @@ export async function executeAutoTradeTool(
         placed: outcome.state === 'filled',
         pending: outcome.state === 'pending' || outcome.state === 'unknown',
         tradeId,
+        lots,
+        sizing,
         message: outcome.message,
       };
       return {

@@ -64,6 +64,15 @@ export type OptionResolutionStatus =
   | 'invalid-master-data'
   | 'query-error';
 
+/** Why a later month was chosen: the near month is in its expiry week, or one near-month lot
+ * costs less than MIN_LOT_COST_RUPEES. */
+export type OptionRollReason = 'EXPIRY_WEEK' | 'LOT_TOO_CHEAP';
+
+/** Stored text → roll reason; anything unrecognised reads as unknown. */
+export function parseOptionRollReason(raw: unknown): OptionRollReason | null {
+  return raw === 'EXPIRY_WEEK' || raw === 'LOT_TOO_CHEAP' ? raw : null;
+}
+
 /** Auditable output from the contract-master boundary. It explains both a
  * successful month roll and a fail-closed non-resolution. */
 export interface OptionExpiryResolution {
@@ -71,7 +80,7 @@ export interface OptionExpiryResolution {
   selectedExpiry: string | null;
   nearestListedExpiry: string | null;
   rolled: boolean;
-  rollReason: 'EXPIRY_WEEK' | null;
+  rollReason: OptionRollReason | null;
   calendarDte: number | null;
   masterSyncDate: string | null;
   detail: string;
@@ -315,7 +324,7 @@ export interface StoredSuggestion {
   optSecurityId: string;
   nearestListedExpiry: string | null;
   expiryRolled: boolean | null;
-  expiryRollReason: 'EXPIRY_WEEK' | null;
+  expiryRollReason: OptionRollReason | null;
   expiryCalendarDte: number | null;
   masterSyncDate: string | null;
   sector: string;

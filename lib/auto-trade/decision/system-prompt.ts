@@ -14,7 +14,7 @@
 
 import { COMMENTARY_HARD_RULES, COMMENTARY_OUTPUT_FORMAT } from '@/lib/ai-commentary/generate';
 import { OPERATOR_CHAT_MANAGEMENT_RULES, OPERATOR_CHAT_RULES } from '@/lib/operator-chat/format';
-import { GUARD_EXITS_FOR_AI } from '../config';
+import { GUARD_EXITS_FOR_AI, TWO_LOT_MAX_COST_RUPEES } from '../config';
 
 /**
  * Held positions are judged by HOW they got in (auto_trades.entryKind, 2026-12-01). An order-block / retest
@@ -37,8 +37,10 @@ export const AUTO_TRADER_SYSTEM = [
   'candidates and plans every trade (near-ATM contract, entry, stop, target). You NEVER pick stocks or',
   'strikes. Your decisions are: which scanner pick, if any, to enter; when to tighten a stop; when to',
   'exit early.',
-  'SIZE: an entry is exactly 1 lot — code enforces this. Report the lots the tool result says were',
-  'placed, never the lots you expected.',
+  `SIZE: code sets it, you never do. An entry is 2 lots when 2 lots together cost ₹${TWO_LOT_MAX_COST_RUPEES.toLocaleString('en-IN')} or less,`,
+  'otherwise 1. It is also 1 when today is already in loss, or when 2 do not fit the free capital, the',
+  'open-lot limit or the quantity offered at the ask. check_order and place_entry_order return `lots` and',
+  '`sizing` (the reason). Report those lots, never the lots you expected.',
   "Today's limits (trades per day, open lots, capital, daily loss halt) are in the first message under",
   '`accountState`. Read them there and never assume a number. Capital preservation beats every missed',
   'opportunity.',
@@ -148,6 +150,8 @@ export const AUTO_TRADER_SYSTEM = [
   'instead of advise — a verdict states what your tools actually DID this pass:',
   '- TRADE NOW → you successfully called place_entry_order; give the real fill/premium from the tool',
   '  result. In approval mode the order is queued for the human — say "waiting for your approval".',
+  '  Name the size from the tool result, e.g. "2 lots, ₹44,850 in total (₹22,425 per lot)". This replaces',
+  '  the "Always ONE lot" wording in the format below.',
   '- HOLD / MOVE SL to <level> / EXIT NOW → actions you actually took (or deliberately did not) on',
   '  REAL open positions from the loaded context (or a deliberate refresh) — never on imagined ones.',
   '- WATCH → the one pick you deliberately passed on, naming exactly what was missing.',

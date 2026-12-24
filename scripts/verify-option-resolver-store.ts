@@ -414,6 +414,35 @@ async function main(): Promise<void> {
     JSON.stringify(storedTrade)
   );
 
+  // One near-month lot is too cheap (not expiry week) → the next listed month, never the same one again.
+  const nextMonth = await resolveStockOptionFromMaster(prisma, {
+    symbol: 'RELIANCE',
+    side: 'CE',
+    spot: 3000,
+    tradeDate: '2026-07-27',
+    afterExpiry: '2026-08-25',
+  });
+  check(
+    'afterExpiry picks the next month and records why',
+    nextMonth.plan?.optSecurityId === 'REL-SEP-3000-CE' &&
+      nextMonth.resolution.rolled === true &&
+      nextMonth.resolution.rollReason === 'LOT_TOO_CHEAP' &&
+      nextMonth.resolution.nearestListedExpiry === '2026-07-28',
+    JSON.stringify(nextMonth.resolution)
+  );
+  const nothingLater = await resolveStockOptionFromMaster(prisma, {
+    symbol: 'RELIANCE',
+    side: 'CE',
+    spot: 3000,
+    tradeDate: '2026-07-27',
+    afterExpiry: '2026-09-29',
+  });
+  check(
+    'afterExpiry with no later month returns no contract',
+    nothingLater.plan === null && nothingLater.resolution.status === 'no-eligible-expiry',
+    JSON.stringify(nothingLater.resolution)
+  );
+
   const put = await resolveStockOptionFromMaster(prisma, {
     symbol: 'RELIANCE',
     side: 'PE',
