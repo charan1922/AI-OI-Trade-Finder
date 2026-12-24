@@ -4,7 +4,7 @@
  * MiMo chat.completions format by decision/providers.ts.
  *
  * The descriptions are contract language the model reads — they state the
- * hard rules up front (1 lot, scanner picks only, gates are final) so a
+ * hard rules up front (code-set size, scanner picks only, gates are final) so a
  * rejection never surprises it into retry loops.
  */
 
@@ -86,7 +86,7 @@ export const AUTO_TRADE_TOOLS: NeutralToolDef[] = [
     name: 'check_order',
     description:
       'DRY-RUN the hard entry gates for a scanner pick (window, caps, capital, slippage, duplicate, ' +
-      'funds) without placing anything. Returns allow:true/false with every failed gate listed. Call ' +
+      'funds) without placing anything. Returns allow:true/false with every failed gate listed, and the size as `lots`. Call ' +
       'this before place_entry_order; if it rejects, the answer is final for this pass — do NOT retry ' +
       'with different wording.',
     parameters: {
@@ -104,8 +104,8 @@ export const AUTO_TRADE_TOOLS: NeutralToolDef[] = [
   {
     name: 'place_entry_order',
     description:
-      'Enter ONE LOT of the near-ATM option chosen by the scanner for this pick (you cannot pick strike ' +
-      'or size). Every hard gate re-runs here in code; a rejection is final. In approval mode this queues ' +
+      'Enter the near-ATM option chosen by the scanner for this pick. Code sets the size, 1 or 2 lots, and ' +
+      'returns it as `lots` (you cannot pick strike or size). Every hard gate re-runs here in code; a rejection is final. In approval mode this queues ' +
       'the order for the human instead of placing it. Give the one-sentence reason a trader would accept.',
     parameters: {
       type: 'object',

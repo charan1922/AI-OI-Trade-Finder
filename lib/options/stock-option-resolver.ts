@@ -26,6 +26,8 @@ export interface ResolveStockOptionInput {
   side: OptionSide;
   spot: number;
   tradeDate: string;
+  /** Consider only expiries AFTER this one — the next-month retry when a near-month lot is too cheap. */
+  afterExpiry?: string;
 }
 
 function dbDate(value: unknown): string | null {
@@ -115,7 +117,11 @@ export async function resolveStockOptionFromMaster(
     }
     const availableExpiries = [...new Set(normalized as string[])].sort();
     const nearestListedExpiry = availableExpiries[0] ?? null;
-    const selectedExpiry = selectOptionExpiryForEntry(tradeDate, availableExpiries);
+    const afterExpiry = input.afterExpiry;
+    const selectedExpiry = selectOptionExpiryForEntry(
+      tradeDate,
+      afterExpiry == null ? availableExpiries : availableExpiries.filter((expiry) => expiry > afterExpiry)
+    );
     if (selectedExpiry == null) {
       const nearestDecision = nearestListedExpiry ? checkOptionExpiryForEntry(tradeDate, nearestListedExpiry) : null;
       return failed(
@@ -191,7 +197,13 @@ export async function resolveStockOptionFromMaster(
 
     const rolled = nearestListedExpiry != null && selectedExpiry !== nearestListedExpiry;
     const nearestDecision = nearestListedExpiry ? checkOptionExpiryForEntry(tradeDate, nearestListedExpiry) : null;
-    const rollReason = rolled && nearestDecision?.allow === false ? 'EXPIRY_WEEK' : null;
+    const rollReason = !rolled
+      ? null
+      : afterExpiry != null
+        ? 'LOT_TOO_CHEAP'
+        : nearestDecision?.allow === false
+          ? 'EXPIRY_WEEK'
+          : null;
     const calendarDte = optionCalendarDte(tradeDate, selectedExpiry);
     return {
       plan: {
@@ -212,7 +224,9 @@ export async function resolveStockOptionFromMaster(
         calendarDte,
         masterSyncDate,
         detail: rolled
-          ? `rolled from ${nearestListedExpiry} to ${selectedExpiry} because the nearest contract is in expiry week`
+          ? afterExpiry != null
+            ? `moved from ${afterExpiry} to ${selectedExpiry} because one ${afterExpiry} lot is too cheap`
+            : `rolled from ${nearestListedExpiry} to ${selectedExpiry} because the nearest contract is in expiry week`
           : `selected nearest eligible expiry ${selectedExpiry}`,
       },
     };

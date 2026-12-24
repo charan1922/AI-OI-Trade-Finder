@@ -8,6 +8,7 @@
  * stop. See engine.ts for the per-cycle flow.
  */
 
+import type { OptionRollReason } from '@/lib/trade-suggest/types';
 import type { EntryKind, EntryZone } from './entry-kind';
 
 export type TradeMode = 'off' | 'paper' | 'approval' | 'live';
@@ -92,7 +93,7 @@ export interface AutoTrade {
    * these fields never change sizing, stops or exits. */
   nearestListedExpiry: string | null;
   expiryRolled: boolean | null;
-  expiryRollReason: 'EXPIRY_WEEK' | null;
+  expiryRollReason: OptionRollReason | null;
   expiryCalendarDte: number | null;
   masterSyncDate: string | null;
   mode: TradeMode;

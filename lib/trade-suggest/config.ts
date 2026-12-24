@@ -165,6 +165,18 @@ export const MAX_PICKS = 7;
  *  skipped in favor of the next qualified candidate — suggestions must be
  *  tradeable for THIS account, not in theory. */
 export const CAPITAL_BUDGET = 60_000;
+/**
+ * The cheapest single lot worth buying, in ₹ at the ask (operator 2026-12-24: "at least 18k per lot").
+ *
+ * Near-ATM lots get cheap because the contract is running out of time, not because of the stock: over
+ * 2026-11-26..12-24 lots bought with 19+ days left cost ₹16.6k–45.8k, those with 12 or fewer ₹5.4k–16k.
+ * Below this the scanner tries the NEXT month, and only if its live book passes the spread ceiling —
+ * next-month contracts hardly trade until about a week before expiry (bhavcopy 2026-08..12, median
+ * lots/day: 0–12 with 8+ days left, 125 at 5–7, 410 at 0–4). If neither month works the name is
+ * skipped, never bought cheap. A deeper in-the-money strike was measured and rejected: median 0–14
+ * lots/day in most buckets.
+ */
+export const MIN_LOT_COST_RUPEES = 18_000;
 /** How many extra ranked survivors to premium-quote as affordability fallbacks. */
 export const PICK_OVERSAMPLE = 3;
 

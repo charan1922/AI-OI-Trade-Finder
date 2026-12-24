@@ -12,6 +12,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { parseOptionRollReason, type OptionRollReason } from '@/lib/trade-suggest/types';
 import { correlationIdForOrder } from './brokers/adapter';
 import { entryKindFromRow, type EntryKind, type EntryZone } from './entry-kind';
 import type {
@@ -272,7 +273,7 @@ export interface NewTrade {
   optSecurityId: string;
   nearestListedExpiry?: string | null;
   expiryRolled?: boolean | null;
-  expiryRollReason?: 'EXPIRY_WEEK' | null;
+  expiryRollReason?: OptionRollReason | null;
   expiryCalendarDte?: number | null;
   masterSyncDate?: string | null;
   mode: AutoTrade['mode'];
@@ -626,7 +627,7 @@ function rowToTrade(row: Record<string, unknown>): AutoTrade {
     lots: Number(r.lots),
     nearestListedExpiry: r.nearestListedExpiry == null ? null : String(r.nearestListedExpiry),
     expiryRolled: r.expiryRolled == null ? null : Number(r.expiryRolled) === 1,
-    expiryRollReason: r.expiryRollReason === 'EXPIRY_WEEK' ? 'EXPIRY_WEEK' : null,
+    expiryRollReason: parseOptionRollReason(r.expiryRollReason),
     expiryCalendarDte: r.expiryCalendarDte == null ? null : Number(r.expiryCalendarDte),
     masterSyncDate: r.masterSyncDate == null ? null : String(r.masterSyncDate),
     entrySpot: Number(r.entrySpot),

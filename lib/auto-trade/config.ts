@@ -24,6 +24,10 @@ export const OPTION_STOP_PCT_FALLBACK = OPTION_STOP_PCT;
  * The effective value is settings.maxRiskPerLotRupees. */
 export const MAX_RISK_PER_LOT_FALLBACK = MAX_RISK_PER_LOT_RUPEES;
 
+/** An entry is 2 lots when 2 lots together cost this much or less at the ask, else 1 (operator
+ *  2026-12-18). The other conditions are in sizing.ts. */
+export const TWO_LOT_MAX_COST_RUPEES = 55_000;
+
 /** Seed values for the runtime settings store (settings.ts). Mode starts OFF —
  *  the operator must explicitly select paper/approval/live on /auto-trade. */
 export const DEFAULT_SETTINGS: AutoTradeSettings = {

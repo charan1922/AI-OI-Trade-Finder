@@ -784,8 +784,9 @@ export default function AutoTradePage() {
           </div>
           <p className="text-[11px] text-muted-foreground">
             Set <b>Budget</b> to your account balance — the scanner only picks 1-lot contracts that fit it, and the
-            auto-trader caps deployed premium here. Always <b>1 lot per trade</b>; <b>Max lots</b> is how many can be
-            open at once. E.g. ₹30k budget + 1 lot = one affordable lot at a time; ₹60k + 2 = up to two. The{' '}
+            auto-trader caps deployed premium here. Each trade is <b>2 lots</b> when both together cost ₹55,000 or less and
+            fit the budget, otherwise <b>1 lot</b>; <b>Max lots</b> is how many can be open at once. Lots under ₹18,000
+            are not bought. The{' '}
             <b>₹{s.profitTargetRupees.toLocaleString('en-IN')} profit target</b> is{' '}
             {s.profitTargetMode === 'off' ? 'OFF — winners uncapped (experiment)' : s.profitTargetMode === 'per_trade' ? 'fixed for the entire trade' : 'multiplied by the number of lots'} and
             is locked into each trade before its order is placed. Existing open/pending trades do not move when this
