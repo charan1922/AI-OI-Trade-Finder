@@ -106,6 +106,11 @@ export interface VisibleNseLists {
   oiBuildup: readonly string[] | null;
   mostActiveValue: readonly string[] | null;
   mostActiveVolume: readonly string[] | null;
+  /** Age of each feed read at assembly (ms); null when the feed failed outright.
+   *  Display/diagnosis only — a stale feed's list is already null above. Lets the
+   *  card say WHICH list is stale and by how much instead of a bare "unknown"
+   *  (2026-12-23/24 checks could not tell a red "in neither" from a grey stale). */
+  feedAgeMs: { oi: number | null; value: number | null; volume: number | null };
 }
 
 /** Membership of one symbol. PURE — shared by the card, the engine and the tests. */
@@ -133,25 +138,30 @@ export interface FeedRead {
 /**
  * The freshness + per-feed-failure rule, PURE so CI proves it. A feed that is
  * missing (null — it failed) or older than NSE_LIST_MAX_AGE_MS (exactly the limit
- * is still fresh) becomes a null list; the others still count. Returns null only
- * when NO feed is usable.
+ * is still fresh) becomes a null list; the others still count. When NO feed is
+ * usable every list is null (membership incomplete → unknown, never a pass, the
+ * same verdict a null return gave) but the object still carries feedAgeMs, so
+ * /live can name which feeds are stale/unavailable instead of a bare grey dot —
+ * the all-feeds-down case is exactly when that diagnosis matters.
  */
 export function assembleVisibleLists(
   reads: { oi: FeedRead | null; value: FeedRead | null; volume: FeedRead | null },
   fno: ReadonlyMap<string, FnoMeta>,
   liveFut: ReadonlySet<string>,
   nowMs: number
-): VisibleNseLists | null {
+): VisibleNseLists {
   const visible = (read: FeedRead | null): string[] | null =>
     read == null || !(nowMs - read.fetchedAt <= NSE_LIST_MAX_AGE_MS)
       ? null
       : filterToLiveUniverse(read.movers, fno, liveFut).picks.map((p) => p.symbol);
+  const age = (read: FeedRead | null): number | null => (read == null ? null : nowMs - read.fetchedAt);
   const lists = {
     oiBuildup: visible(reads.oi),
     mostActiveValue: visible(reads.value),
     mostActiveVolume: visible(reads.volume),
+    feedAgeMs: { oi: age(reads.oi), value: age(reads.value), volume: age(reads.volume) },
   };
-  return lists.oiBuildup == null && lists.mostActiveValue == null && lists.mostActiveVolume == null ? null : lists;
+  return lists;
 }
 
 /**

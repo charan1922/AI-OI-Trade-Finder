@@ -14,7 +14,7 @@ import { TfRaceCard } from './_components/tf-race-card';
 
 // NSE pulse feeds the sections read through (same shared 30s server cache the
 // /nse/movers page warms). Pre-warmed on mount so the first list fetch is instant.
-const WARM_FEEDS = ['oiSpurts', 'mostActiveValue', 'mostActiveVolume', 'gainers', 'losers'];
+const WARM_FEEDS = ['oiSpurts', 'mostActiveValue', 'mostActiveVolume', 'gainers', 'losers', 'marketStatus'];
 
 const segCls = (on: boolean): string =>
   `rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${

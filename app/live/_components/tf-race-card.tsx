@@ -68,6 +68,8 @@ interface TfBoardRow {
   rPath: { minute: number; r: number }[];
   beacon: { dir: 'BULL' | 'BEAR'; time: string } | null;
   sector: { name: string; value: number } | null;
+  /** Peer-median sector % when TF has no basket for the sector (e.g. CAPITAL GOODS). */
+  sectorFallback?: { name: string; medianPct: number; n: number } | null;
   /** Advisory only (the dashed "S" dot): how this stock's sector moves relative to the trade's direction. */
   sectorStrength: SectorStrength | null;
   /** Advisory only (the dashed "T" dot): TradeFinder-style "trend day" chart shape. */
@@ -117,6 +119,10 @@ interface TfRaceResponse {
   verdictNote?: string | null;
   /** Market-regime gate read (2026-10-29); null off a stale board or with the gate off. */
   marketSideways?: { stuck: boolean | null; reason: string } | null;
+  /** NIFTY level/% (NSE marketStatus); null = not today's board or NSE unreachable. */
+  nifty?: { last: number; pctChange: number; fetchedAt: number; stale: boolean } | null;
+  /** Age of each NSE list feed; a list past 10 min is dropped to unknown. */
+  nseListFeedAgeMs?: { oi: number | null; value: number | null; volume: number | null } | null;
   sessionOpenedToday?: boolean;
   windowStartMin?: number;
   windowEndMin?: number;
@@ -504,6 +510,18 @@ function Chips({ r }: { r: TfBoardRow }) {
           </span>
         </span>
       )}
+      {!r.sector && r.sectorFallback && (
+        <span
+          title={`TradeFinder publishes no ${r.sectorFallback.name} basket, so this is the median day % of its ${r.sectorFallback.n} F&O peers on the same capture. Shown only — never a check, and not TF's sector reading.`}
+          className="rounded bg-muted px-1 text-[10px] text-muted-foreground"
+        >
+          {r.sectorFallback.name} peers{' '}
+          <span className={r.sectorFallback.medianPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>
+            {pct(r.sectorFallback.medianPct)}
+          </span>{' '}
+          (n={r.sectorFallback.n})
+        </span>
+      )}
     </>
   );
 }
@@ -837,6 +855,18 @@ export function TfRaceCard() {
             {old ? ` · ${data.boardAgeMin}m old` : ''}
           </span>
         )}
+        {data?.nifty && (
+          <span
+            title={`NIFTY 50 from NSE${data.nifty.stale ? ' (last good reading — NSE unreachable right now)' : ''}, fetched ${new Date(data.nifty.fetchedAt).toLocaleTimeString('en-IN', { hour12: false })} IST. Index direction for CE/PE alignment — shown only, never a check.`}
+            className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums"
+          >
+            NIFTY {data.nifty.last.toLocaleString('en-IN', { maximumFractionDigits: 2 })}{' '}
+            <span className={data.nifty.pctChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>
+              {pct(data.nifty.pctChange)}
+            </span>
+            {data.nifty.stale ? ' · stale' : ''}
+          </span>
+        )}
         {data?.stale && data.date && (
           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
             {data.date} · not today
@@ -864,6 +894,23 @@ export function TfRaceCard() {
           {data.cohort.avgOutcomeR != null ? ` · avg ${data.cohort.avgOutcomeR}R` : ''}. Context, not a promise.
         </p>
       )}
+      {data?.nseListFeedAgeMs &&
+        (['oi', 'value', 'volume'] as const).some((k) => data.nseListFeedAgeMs![k] == null || data.nseListFeedAgeMs![k]! > 10 * 60_000) && (
+          <p className="border-b border-border px-2 py-1 text-[10px] text-amber-700 dark:text-amber-400">
+            NSE list feed stale/unavailable:{' '}
+            {(
+              [
+                ['OI Build-up', data.nseListFeedAgeMs.oi],
+                ['Most Active (value)', data.nseListFeedAgeMs.value],
+                ['Most Active (volume)', data.nseListFeedAgeMs.volume],
+              ] as const
+            )
+              .filter(([, age]) => age == null || age > 10 * 60_000)
+              .map(([label, age]) => `${label} ${age == null ? 'unavailable' : `${Math.round(age / 60_000)}m old`}`)
+              .join(' · ')}{' '}
+            — check 4 stays grey (unknown) for names in no readable list; that is missing evidence, not a fail.
+          </p>
+        )}
       <GateLegend />
       <div className="flex-1 px-2 py-1.5">
         {!data ? (

@@ -45,6 +45,7 @@ import {
   firstNeed,
   gateStrip,
   pickSector,
+  sectorPeerReading,
   rPath,
   rTrend,
   describeSector,
@@ -518,6 +519,12 @@ function main(): void {
     const vals = new Map([['NIFTY PSU BANK', 3.25], ['NIFTY BANK', 0.04], ['NiFTY 50', -0.06]]);
     check('sector: skips the broad baskets', pickSector(['NiFTY 50', 'NIFTY PSU BANK'], vals)?.name === 'NIFTY PSU BANK');
     check('sector: none with a value = null', pickSector(['OTHERS'], vals) === null);
+    // TF has no CAPITAL GOODS basket (ADANIPORTS/ASTRAL, 2026-12-24): peer-median fallback.
+    check('sector peers: median of peer % (odd n)', sectorPeerReading('CAPITAL GOODS', [-2, -1, 0.5])?.medianPct === -1);
+    check('sector peers: median of peer % (even n)', sectorPeerReading('CAPITAL GOODS', [-2, -1, 0, 1])?.medianPct === -0.5);
+    check('sector peers: nulls dropped, n counts readings', sectorPeerReading('X', [null, -1, 0, 1])?.n === 3);
+    check('sector peers: fewer than 3 peers = null (never the stock in disguise)', sectorPeerReading('X', [-1, 1]) === null);
+    check('sector peers: no sector name = null', sectorPeerReading('', [-1, 0, 1]) === null);
   }
 
   // ── 16. Boards before 09:15 are another session's — ignored ────────────
@@ -724,7 +731,7 @@ function main(): void {
     );
 
     // listMembership — pure ranking over the visible lists
-    const lists = { oiBuildup: ['ITC', 'JUBLFOOD', 'ADANIENT'], mostActiveValue: ['TCS', 'ITC'], mostActiveVolume: ['ITC'] };
+    const lists = { oiBuildup: ['ITC', 'JUBLFOOD', 'ADANIENT'], mostActiveValue: ['TCS', 'ITC'], mostActiveVolume: ['ITC'], feedAgeMs: { oi: 0, value: 0, volume: 0 } };
     check('membership: OI Build-up rank is 1-based', listMembership(lists, 'ADANIENT').oiBuildupRank === 3);
     check('membership: Most Active takes the better of value/volume (ITC #1 by volume)', listMembership(lists, 'ITC').mostActiveRank === 1);
     check(
@@ -787,8 +794,19 @@ function main(): void {
       staleOi != null && listMembership(staleOi, 'ITC').mostActiveRank === 1 && listMembership(staleOi, 'JUBLFOOD').complete === false
     );
     check(
-      'assemble: no usable feed at all → null (every name becomes unknown)',
-      assembleVisibleLists({ oi: null, value: read(['ITC'], NSE_LIST_MAX_AGE_MS + 5), volume: null }, fno, liveFut, NOW) === null
+      'assemble: feed ages carried for diagnosis (stale OI age, failed volume null)',
+      staleOi?.feedAgeMs.oi === NSE_LIST_MAX_AGE_MS + 1 && staleOi.feedAgeMs.value === 1000 && staleOi.feedAgeMs.volume === null
+    );
+    const noFeed = assembleVisibleLists({ oi: null, value: read(['ITC'], NSE_LIST_MAX_AGE_MS + 5), volume: null }, fno, liveFut, NOW);
+    check(
+      'assemble: no usable feed → all lists null + ages kept (unknown, and /live can name the stale feeds)',
+      noFeed.oiBuildup === null &&
+        noFeed.mostActiveValue === null &&
+        noFeed.mostActiveVolume === null &&
+        noFeed.feedAgeMs.oi === null &&
+        noFeed.feedAgeMs.value === NSE_LIST_MAX_AGE_MS + 5 &&
+        listMembership(noFeed, 'ITC').complete === false &&
+        listMembership(noFeed, 'ITC').oiBuildupRank === null
     );
 
     // The past trades, with OI Build-up ranks rebuilt from stored NSE OI % (fyers_candles.nseOiPct,

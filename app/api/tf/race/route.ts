@@ -13,7 +13,9 @@ import {
   gateStrip,
   pickSector,
   realSectors,
+  sectorPeerReading,
   sectorStrength,
+  type SectorPeerReading,
   type SectorStrength,
   rPath,
   rTrend,
@@ -42,6 +44,9 @@ import type { Stretch } from '@/lib/tf-live/stretch';
 import type { TrendShape } from '@/lib/tf-live/trend-shape';
 import type { NseListMembership } from '@/lib/nse/live-lists';
 import { loadVisibleNseLists } from '@/lib/nse/live-lists';
+import { getPulseFeed } from '@/lib/nse/pulse-cache';
+import type { MarketStatus } from '@/lib/nse/pulse';
+import { LIVE_PATH_NSE_WAIT_MS } from '@/lib/nse/combined-oi';
 import { MARKET_SIDEWAYS_GATE, TF_BOARD_MAX_AGE_MIN, TF_RACE_MAX_RANK } from '@/lib/trade-suggest/config';
 import { obDoorBoard, obDoorItemsForCard, type ObDoorBoardRow } from '@/lib/order-blocks/ob-door';
 import { loadRecordedEqPrices } from '@/lib/fyers/quote-snapshots';
@@ -208,6 +213,13 @@ async function buildBody(today: string, nowMin: number) {
   let verdictsLive = false;
   let verdictNote: string | null = null;
   let marketSideways: MarketSideways | null = null;
+  // NIFTY level/% for the card header — /live showed no index reading at all, so
+  // every 2026-12-23/24 check scored Nifty alignment "unknown" (or left /live for
+  // TradeFinder's home page). Same NSE marketStatus feed the movers page uses,
+  // through the shared cache with the live-path wait cap; null when NSE is
+  // unreachable or the board is not today's — never a stale index as live.
+  let nifty: { last: number; pctChange: number; fetchedAt: number; stale: boolean } | null = null;
+  let nseListFeedAgeMs: { oi: number | null; value: number | null; volume: number | null } | null = null;
   try {
     const boards = await getTfBoardsForDate(date);
     const asOfMinute = boards.length > 0 ? boards[boards.length - 1].minuteIST : 0;
@@ -215,7 +227,8 @@ async function buildBody(today: string, nowMin: number) {
     // band (never shown on /live) and names without a live future. Before
     // 2026-10-08 the card judged all of the top 20 while the engine judged only
     // rank-climbers, so the card could say TAKE for a name the engine never saw.
-    const eligible = new Set((await getTfEligibleSectors()).keys());
+    const eligibleSectors = await getTfEligibleSectors();
+    const eligible = new Set(eligibleSectors.keys());
     const full = boardAtMinute(boards, asOfMinute, TF_RACE_MAX_RANK);
     const shown = full.runners.filter((r) => eligible.has(r.symbol));
     hidden = hiddenRunners(full.runners, eligible);
@@ -269,15 +282,35 @@ async function buildBody(today: string, nowMin: number) {
     // TF's beacon and sector values from the captures of the SAME moment as the board.
     const boardAt = boards.at(-1)?.capturedAt;
     const beacons = await getTfBeaconsAt(date, boardAt).catch(() => new Map<string, TfBeacon>());
-    // /live's visible lists are LIVE-only: read them only for today's board the engine would act on.
-    // A past or stale board gets null (unknown) — its dot is grey and it is never "tradeable".
-    const nseLists = verdictsLive ? await loadVisibleNseLists() : null;
+    // /live's visible lists are LIVE-only: read them for today's FRESH board. A past
+    // or stale board gets null (unknown) — its dot is grey and it is never
+    // "tradeable". The entry window closing does NOT make the lists unreadable:
+    // gating on verdictsLive flipped every 9/9 to grey "unknown" at 11:00 on
+    // 2026-12-23/24 while the board was still fresh. Verdicts stay withheld via
+    // verdictsLive/tradeable; only the evidence dot reads the lists.
+    const listsLive = !stale && boardAgeMin != null && boardAgeMin <= TF_BOARD_MAX_AGE_MIN;
+    const nseLists = listsLive ? await loadVisibleNseLists() : null;
+    nseListFeedAgeMs = nseLists?.feedAgeMs ?? null;
+    if (listsLive) {
+      try {
+        const feed = await getPulseFeed<MarketStatus>('marketStatus', { maxWaitMs: LIVE_PATH_NSE_WAIT_MS });
+        if (feed.data.nifty50.last > 0) {
+          nifty = { last: feed.data.nifty50.last, pctChange: feed.data.nifty50.pctChange, fetchedAt: feed.fetchedAt, stale: feed.stale };
+        }
+      } catch {
+        nifty = null; // NSE unreachable — the header says so, never a guess.
+      }
+    }
     const context = await buildRecordedTfContext(date, entries, asOfMinute, beacons, nseLists);
     const basketsBySymbol = new Map<string, string[]>();
     const sectorValues = new Map<string, number>();
+    const pctBySymbol = new Map<string, number | null>();
     const sectorCapture = await getTfLiveCaptureForDate('sector_scope', date, boardAt).catch(() => null);
     if (sectorCapture) {
-      for (const r of parseSectorScope(sectorCapture.payload)) basketsBySymbol.set(r.symbol.toUpperCase(), r.baskets);
+      for (const r of parseSectorScope(sectorCapture.payload)) {
+        basketsBySymbol.set(r.symbol.toUpperCase(), r.baskets);
+        pctBySymbol.set(r.symbol.toUpperCase(), r.pctChange);
+      }
       for (const r of parseTfIndices('sector_scope', sectorCapture.payload)) {
         if (r.value != null) sectorValues.set(r.name, r.value);
       }
@@ -375,6 +408,15 @@ async function buildBody(today: string, nowMin: number) {
         rPath: rPath(boards, r.symbol, RACE_WINDOW_START_MIN, asOfMinute),
         beacon: beacons.get(r.symbol) ?? null,
         sector: pickSector(basketsBySymbol.get(r.symbol) ?? [], sectorValues),
+        // TF has no basket for some app sectors (CAPITAL GOODS…) — peer-median %
+        // from the same capture, own unit, display only (board-view.ts).
+        sectorFallback:
+          pickSector(basketsBySymbol.get(r.symbol) ?? [], sectorValues) == null
+            ? sectorPeerReading(
+                eligibleSectors.get(r.symbol) ?? '',
+                [...eligibleSectors].filter(([sym, sec]) => sec !== '' && sec === eligibleSectors.get(r.symbol) && sym !== r.symbol).map(([sym]) => pctBySymbol.get(sym) ?? null)
+              )
+            : null,
         // ADVISORY 9th dot (board-view.ts sectorStrength) — never a check, never read by the selector.
         sectorStrength: sectorStrength(
           pickSector(basketsBySymbol.get(r.symbol) ?? [], sectorValues),
@@ -416,6 +458,8 @@ async function buildBody(today: string, nowMin: number) {
     verdictNote,
     // The market-sideways read for this verdict (null off a stale/absent board or with the gate off).
     marketSideways,
+    nifty,
+    nseListFeedAgeMs,
     sessionOpenedToday,
     dropped,
     climbed,
@@ -460,6 +504,8 @@ interface TfBoardRow {
   rPath: { minute: number; r: number }[];
   beacon: TfBeacon | null;
   sector: { name: string; value: number } | null;
+  /** Peer-median sector % when TF publishes no basket for the sector. Display only. */
+  sectorFallback: SectorPeerReading | null;
   /** Advisory only: how this stock's sector is moving relative to the trade's direction. */
   sectorStrength: SectorStrength | null;
   /** Advisory only: TradeFinder-style "trend day" chart shape as of the board. */
