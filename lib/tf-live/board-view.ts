@@ -284,6 +284,36 @@ export function pickSector(
   return null;
 }
 
+export interface SectorPeerReading {
+  /** The app's own sector name (fno_sectors.json), e.g. 'CAPITAL GOODS'. */
+  name: string;
+  /** Median day % change of that sector's F&O peers on the TF board capture. */
+  medianPct: number;
+  /** Peers with a % reading (the stock itself excluded by the caller). */
+  n: number;
+}
+
+/**
+ * Fallback sector direction when TF has no basket for the stock's sector.
+ * TF's sector_scope carries only 12 real sector baskets; the app's taxonomy
+ * has sectors TF never publishes (CAPITAL GOODS, CONSUMER DURABLES, CHEMICALS,
+ * TELECOM, SERVICES, CONSUMER SERVICES — 31 F&O names) and names that sit only
+ * in broad baskets (ADANIPORTS: SENSEX/NIFTY 50; ASTRAL: MID SELECT), so
+ * pickSector() is null for them every day, not just when data is missing
+ * (2026-12-24: ADANIPORTS/ASTRAL sector value unknown all morning).
+ * The honest substitute is the median day % of the sector's own F&O peers from
+ * the same capture — a % in its own unit, NEVER mixed into TF's sector
+ * readings or sectorStrength ranking. Display only, like the S dot.
+ * Null below 3 peers: a 1–2 stock "sector" is the stock itself in disguise.
+ */
+export function sectorPeerReading(name: string, peerPcts: readonly (number | null)[]): SectorPeerReading | null {
+  const pcts = peerPcts.filter((v): v is number => v != null && Number.isFinite(v)).sort((a, b) => a - b);
+  if (!name || pcts.length < 3) return null;
+  const mid = Math.floor(pcts.length / 2);
+  const medianPct = pcts.length % 2 === 1 ? pcts[mid] : (pcts[mid - 1] + pcts[mid]) / 2;
+  return { name, medianPct, n: pcts.length };
+}
+
 /** The sectors proper: every TF index value except the broad baskets. */
 export function realSectors(values: ReadonlyMap<string, number>): { name: string; value: number }[] {
   return [...values.entries()]
