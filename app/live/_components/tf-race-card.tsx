@@ -568,8 +568,8 @@ function Details({ r }: { r: TfBoardRow }) {
         <dt className="inline text-muted-foreground">options pool </dt>
         <dd className="inline">{r.premValueCr == null || r.premValueCr <= 0 ? 'no reading' : `₹${Math.round(r.premValueCr)} Cr`}</dd>
       </div>
-      <div>
-        <dt className="inline text-muted-foreground">since 09:45 </dt>
+      <div title="Direction-aware move from the 09:45 candle's open: + means the trade's way (for a PE, a fall reads +). This is the gates' own measurement. It differs from the table's 'App Since 9:45 (raw)', which is the raw price change from the first recorded tick at/after 09:45 and is never flipped for direction — the two will not match.">
+        <dt className="inline text-muted-foreground">since 09:45 (trade dir.) </dt>
         <dd className="inline">{r.sinceEntryPct == null ? 'unrecorded' : pct(r.sinceEntryPct)}</dd>
       </div>
       <div
@@ -585,7 +585,7 @@ function Details({ r }: { r: TfBoardRow }) {
               } · ${r.stretch.fromPrevCloseAdr.toFixed(2)}× (${pct(r.stretch.fromPrevClosePct)}) from prev close`}
         </dd>
       </div>
-      <div className="col-span-full" title="Which of the lists below on this page the stock is in right now (check 8). Either list, or both, passes.">
+      <div className="col-span-full" title="Which of the lists below on this page the stock is in right now (check 4). Either list, or both, passes.">
         <dt className="inline text-muted-foreground">NSE lists </dt>
         <dd className="inline">
           {r.nseLists == null
@@ -878,7 +878,8 @@ export function TfRaceCard() {
       </header>
       <p className="border-b border-border px-2 py-1 text-[10px] leading-snug text-muted-foreground">
         TF Intraday Boost top {data?.rankLimit ?? TF_RACE_MAX_RANK}. A name is <b className="text-emerald-700 dark:text-emerald-300">TAKE</b> when it passes all
-        nine checks — the same ones the auto-trader uses — or when its order block triggers (dot 10, door 2:{' '}
+        nine checks (dots 1–9) — the same ones the auto-trader uses — or when its order block triggers (dot 10, door 2, a
+        separate entry; S/T are advisory only, not checks:{' '}
         <b className="text-emerald-700 dark:text-emerald-300">TAKE · OB</b>). Participation evidence, not a buy signal by itself.
       </p>
       {data?.hidden && data.hidden.length > 0 && (

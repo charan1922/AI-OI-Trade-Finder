@@ -323,8 +323,8 @@ function SinceEntryCell({ r }: { r: LiveUrgencyRow }) {
       ? 'text-emerald-600 dark:text-emerald-400'
       : 'text-red-600 dark:text-red-400';
   const tip = spent
-    ? `Moved ${r.changePctOpen!.toFixed(1)}% today but only ${v >= 0 ? '+' : ''}${v.toFixed(2)}% since 09:45 — the move came at the open (gap-and-flat), likely spent. Chasing it is the classic trap.`
-    : `Price change since 09:45 IST (when the entry window opens) — what the move has offered AFTER the open. Fresh trends keep giving here; spent spikes show ~0.`;
+    ? `Moved ${r.changePctOpen!.toFixed(1)}% today but only ${v >= 0 ? '+' : ''}${v.toFixed(2)}% since 09:45 (raw) — the move came at the open (gap-and-flat), likely spent. Chasing it is the classic trap.`
+    : `Raw price change from the first recorded tick at/after 09:45 IST — what the move has offered AFTER the open, never flipped for trade direction. Differs from the TF Climbers card's direction-aware 'since 09:45 (trade dir.)' (09:45 candle open); the two will not match. Fresh trends keep giving here; spent spikes show ~0.`;
   return (
     <span className={`tabular-nums ${cls}`} title={tip}>
       {v >= 0 ? '+' : ''}
@@ -713,10 +713,10 @@ export function UrgencyTable({ rows, sectors }: { rows: LiveUrgencyRow[]; sector
               {...th}
             />
             <Th
-              label="App Since 9:45"
+              label="App Since 9:45 (raw)"
               col="sinceEntryPct"
               align="right"
-              title="Price change since 09:45 (when our entry window opens). This is the FRESHNESS check: a big Chg% but almost 0 here means the whole move happened at the open — it's probably over. Chasing that is the classic trap. The board sorts on this by default, by SIZE of move regardless of direction, so the hardest fallers rank alongside the hardest risers."
+              title="Raw price change from the first recorded tick at/after 09:45 (when our entry window opens) — never flipped for trade direction, so a falling stock reads negative even for a PE. This differs from the TF Climbers card's 'since 09:45 (trade dir.)', which is direction-aware from the 09:45 candle's open; the two will not match. This is the FRESHNESS check: a big Chg% but almost 0 here means the whole move happened at the open — it's probably over. Chasing that is the classic trap. The board sorts on this by default, by SIZE of move regardless of direction, so the hardest fallers rank alongside the hardest risers."
               {...th}
             />
             <Th
