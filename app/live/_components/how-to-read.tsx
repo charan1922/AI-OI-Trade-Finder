@@ -74,12 +74,14 @@ export function HowToRead() {
                 went sideways all day still scores high — big money really was there, but the trade wasn&apos;t). For
                 timing, read <b>Setup + Breakout + Since 9:45</b>.
               </Def>
-              <Def term="Since 9:45">
-                Price change <b>since the entry window opened (09:45 IST)</b> — the <b>freshness</b> read, and the
+              <Def term="Since 9:45 (raw)">
+                Raw price change <b>from the first recorded tick at/after 09:45 IST</b> (never flipped for trade
+                direction) — the <b>freshness</b> read, and the
                 column that separates a live trend from a finished one. A fresh trend keeps giving here; a{' '}
                 <span className="text-orange-600 dark:text-orange-400">big Chg% with ~0 Since 9:45 ⚠</span> means the
                 whole move came at the open (gap-and-flat) — <b>that move is spent, let it go</b>. &quot;—&quot; before
-                09:45.
+                09:45. Not the same number as the TF Climbers card&apos;s <b>since 09:45 (trade dir.)</b>, which is
+                direction-aware from the 09:45 candle&apos;s open — the two will not match.
               </Def>
               <Def term="Setup">
                 The <b>combined verdict</b> so you don&apos;t have to weigh every column yourself — Strong / Watch /
